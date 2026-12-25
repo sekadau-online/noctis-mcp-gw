@@ -1,4 +1,4 @@
-use crate::helpers::auth::{CallerContext, TokenPolicyEntry};
+use crate::helpers::auth::{CallerContext, MonitorTokenEntry, TokenPolicyEntry};
 use crate::helpers::path_guard::validate_project_id;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -18,6 +18,18 @@ pub struct Policy {
     pub locked_project: Option<String>,
     /// Daftar token Bearer (hash SHA-256) untuk mode Streamable HTTP daemon (`--http`).
     pub auth_tokens: Vec<TokenPolicyEntry>,
+    /// Daftar token khusus dashboard monitoring & `/metrics` (hash SHA-256, terpisah dari MCP).
+    pub monitor_tokens: Vec<MonitorTokenEntry>,
+    /// Opt-in untuk mengizinkan self-update binary dari UI monitor (khusus role `admin`).
+    pub update_enabled: bool,
+    /// Repo GitHub Releases sumber self-update (format `owner/repo`).
+    pub update_repo: String,
+    /// Public key Ed25519 (64 hex chars) untuk verifikasi `SHA256SUMS.sig`; wajib cocok bila diisi.
+    pub update_public_key_hex: Option<String>,
+    /// URL webhook alert opsional (Discord/Slack/Telegram/generic HTTPS) untuk notifikasi lonjakan error / login gagal.
+    pub alert_webhook_url: Option<String>,
+    /// Ambang batas jumlah error per menit untuk memicu webhook alert.
+    pub alert_error_threshold: usize,
     pub default_claim_ttl_secs: u64,
     pub max_concurrent_pages: usize,
     pub http_rpm_per_agent: usize,
@@ -44,6 +56,15 @@ impl Default for Policy {
             require_project_scope: true,
             locked_project: None,
             auth_tokens: Vec::new(),
+            monitor_tokens: Vec::new(),
+            update_enabled: false,
+            update_repo: "sekadau-online/noctis-mcp-gw".into(),
+            update_public_key_hex: option_env!("NOCTIS_UPDATE_PUBLIC_KEY_HEX")
+                .map(str::trim)
+                .filter(|s| s.len() == 64)
+                .map(str::to_string),
+            alert_webhook_url: None,
+            alert_error_threshold: 5,
             default_claim_ttl_secs: 300,
             max_concurrent_pages: 2,
             http_rpm_per_agent: 120,
@@ -158,6 +179,10 @@ impl Policy {
         self.max_actions_per_call = self.max_actions_per_call.clamp(1, 50);
         self.max_memory_results = self.max_memory_results.clamp(1, 30);
         self.max_memory_content_bytes = self.max_memory_content_bytes.clamp(256, 8_192);
+        self.alert_error_threshold = self.alert_error_threshold.clamp(1, 500);
+        if self.update_repo.trim().is_empty() {
+            self.update_repo = "sekadau-online/noctis-mcp-gw".into();
+        }
         Ok(())
     }
 }

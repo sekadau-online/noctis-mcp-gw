@@ -51,6 +51,17 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Build Svelte 5 Dashboard
+        run: |
+          npm --prefix dashboard ci
+          npm --prefix dashboard run build
+
       - name: Run tests & architecture guards
         run: cargo test
 
@@ -84,7 +95,20 @@ jobs:
         with:
           prefix-key: release-${{ matrix.target }}
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Build Svelte 5 Dashboard
+        run: |
+          npm --prefix dashboard ci
+          npm --prefix dashboard run build
+
       - name: Build release binary
+        env:
+          NOCTIS_UPDATE_PUBLIC_KEY_HEX: ${{ vars.NOCTIS_UPDATE_PUBLIC_KEY_HEX }}
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Package archive (Unix)

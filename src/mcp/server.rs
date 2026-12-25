@@ -70,13 +70,21 @@ pub async fn handle_request(
             let started = Instant::now();
             match registry.call(name, args.clone(), ctx, caller).await {
                 Some(mut result) => {
-                    enforce_text_budget(&mut result, ctx.policy.max_text_bytes);
+                    let (resp_bytes, truncated) = enforce_text_budget(&mut result, ctx.policy.max_text_bytes);
                     let summary = format!("[{}] {}", caller.agent_id, first_text_preview(&result));
-                    ctx.audit.record(
+                    let project = args
+                        .get("project")
+                        .and_then(Value::as_str)
+                        .or(ctx.policy.locked_project.as_deref());
+                    ctx.audit.record_full(
                         name,
+                        Some(&caller.agent_id),
+                        project,
                         &args,
                         !result.is_error,
                         started.elapsed().as_millis(),
+                        Some(resp_bytes),
+                        Some(truncated),
                         &summary,
                     );
                     JsonRpcResponse::ok(id, serde_json::to_value(result).unwrap_or(Value::Null))
@@ -89,13 +97,24 @@ pub async fn handle_request(
     Some(resp)
 }
 
-fn enforce_text_budget(res: &mut ToolResult, max_bytes: usize) {
+fn enforce_text_budget(res: &mut ToolResult, max_bytes: usize) -> (usize, bool) {
+    let mut total_bytes = 0usize;
+    let mut truncated = false;
     for block in &mut res.content {
-        if let ContentBlock::Text { text } = block
-            && text.len() > max_bytes {
-                *text = truncate_utf8(text, max_bytes);
+        match block {
+            ContentBlock::Text { text } => {
+                if text.len() > max_bytes {
+                    *text = truncate_utf8(text, max_bytes);
+                    truncated = true;
+                }
+                total_bytes = total_bytes.saturating_add(text.len());
             }
+            ContentBlock::Image { data, .. } => {
+                total_bytes = total_bytes.saturating_add(data.len());
+            }
+        }
     }
+    (total_bytes, truncated)
 }
 
 fn first_text_preview(res: &ToolResult) -> String {

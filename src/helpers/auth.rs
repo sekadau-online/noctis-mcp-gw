@@ -9,6 +9,60 @@ pub enum AgentRole {
     Write,
 }
 
+/// Hak akses peran khusus dashboard monitoring & kontrol operasional.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MonitorRole {
+    Read,
+    Admin,
+}
+
+fn default_monitor_read() -> MonitorRole {
+    MonitorRole::Read
+}
+
+/// Satu entri token monitor di `policy.json` (terpisah dari `auth_tokens` MCP).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonitorTokenEntry {
+    pub agent_id: String,
+    pub token_sha256: String,
+    #[serde(default = "default_monitor_read")]
+    pub role: MonitorRole,
+    /// Kosong atau `["*"]` = boleh pantau semua proyek; selain itu hanya proyek terdaftar.
+    #[serde(default)]
+    pub allowed_projects: Vec<String>,
+}
+
+/// Identitas pemanggil terautentikasi untuk dashboard monitoring & endpoint `/metrics`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MonitorCaller {
+    pub agent_id: String,
+    pub role: MonitorRole,
+    pub allowed_projects: Vec<String>,
+}
+
+impl MonitorCaller {
+    pub fn require_admin(&self, action: &str) -> Result<(), String> {
+        if self.role == MonitorRole::Admin {
+            Ok(())
+        } else {
+            Err(format!(
+                "akses ditolak: akun monitor '{}' berperan read-only (tidak boleh '{}')",
+                self.agent_id, action
+            ))
+        }
+    }
+
+    pub fn allows_project(&self, project: &str) -> bool {
+        self.allowed_projects.is_empty()
+            || self.allowed_projects.iter().any(|p| p == "*" || p == project)
+    }
+
+    pub fn allows_all_projects(&self) -> bool {
+        self.allowed_projects.is_empty() || self.allowed_projects.iter().any(|p| p == "*")
+    }
+}
+
 /// Satu entri token Bearer di `policy.json` (menyimpan hash SHA-256, bukan token polos).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenPolicyEntry {
@@ -121,6 +175,38 @@ pub fn authenticate_bearer(
         }
     }
     Err("token Bearer tidak valid".into())
+}
+
+/// Validasi token polos monitor (dari Bearer header atau form login) terhadap `monitor_tokens`.
+pub fn authenticate_monitor_token(
+    raw_token: &str,
+    entries: &[MonitorTokenEntry],
+) -> Result<MonitorCaller, String> {
+    let token = raw_token.trim();
+    if token.is_empty() {
+        return Err("token monitor wajib diisi".into());
+    }
+    let incoming_hash = sha256_hex(token);
+    for entry in entries {
+        let expected = entry.token_sha256.trim().to_ascii_lowercase();
+        if expected.len() == 64 && ct_eq(incoming_hash.as_bytes(), expected.as_bytes()) {
+            return Ok(MonitorCaller {
+                agent_id: entry.agent_id.clone(),
+                role: entry.role,
+                allowed_projects: entry.allowed_projects.clone(),
+            });
+        }
+    }
+    Err("token monitor tidak valid".into())
+}
+
+/// Ekstrak nilai token dari header `Authorization: Bearer <token>`.
+pub fn extract_bearer(auth_header: Option<&str>) -> Option<&str> {
+    let raw = auth_header?;
+    raw.strip_prefix("Bearer ")
+        .or_else(|| raw.strip_prefix("bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
 }
 
 #[cfg(test)]

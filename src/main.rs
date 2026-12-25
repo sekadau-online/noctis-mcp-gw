@@ -7,6 +7,9 @@ use noctis_mcp_gw::mcp::http_server::run_http;
 use noctis_mcp_gw::mcp::registry::AppContext;
 use noctis_mcp_gw::mcp::server::run_stdio;
 use noctis_mcp_gw::memory::portability::{ImportMode, export_to_file, import_bundle_json};
+use noctis_mcp_gw::monitor::keygen::generate_ed25519_keypair;
+use noctis_mcp_gw::monitor::server::run_dashboard;
+use noctis_mcp_gw::monitor::service::{install_service, uninstall_service};
 use noctis_mcp_gw::policy::Policy;
 use noctis_mcp_gw::tools::build_registry;
 use std::path::PathBuf;
@@ -23,6 +26,23 @@ async fn main() {
         println!("{}", sha256_hex(&secret));
         return;
     }
+    if args.iter().any(|a| a == "--gen-signing-key") {
+        match generate_ed25519_keypair() {
+            Ok(kp) => println!(
+                "# Simpan ke GitHub Secret NOCTIS_UPDATE_SIGNING_KEY:\n{}\n# Simpan ke policy.json -> update_public_key_hex (atau env build NOCTIS_UPDATE_PUBLIC_KEY_HEX):\n{}",
+                kp.private_pem, kp.public_hex
+            ),
+            Err(e) => fatal(&e),
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--uninstall-service") {
+        match uninstall_service() {
+            Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()),
+            Err(e) => fatal(&e),
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--sync-map") {
         let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         match write_map(&root) {
@@ -36,16 +56,51 @@ async fn main() {
         return;
     }
 
-    let policy_path = parse_flag_value(&args, "--policy")
+    let is_setup_cmd = args.iter().any(|a| a == "--setup");
+    let dash_addr = parse_flag_value(&args, "--dashboard")
+        .or_else(|| is_setup_cmd.then(|| "127.0.0.1:8788".into()));
+    let quick_setup = is_setup_cmd || args.iter().any(|a| a == "--quick-setup");
+
+    let explicit_policy = parse_flag_value(&args, "--policy")
         .or_else(|| std::env::var("NOCTIS_POLICY").ok())
         .map(PathBuf::from);
-    let mut policy = Policy::load(policy_path.as_deref()).unwrap_or_else(|e| fatal(&e));
+    let resolved_policy_path = explicit_policy.clone().or_else(|| {
+        if dash_addr.is_some() {
+            let local = PathBuf::from("./policy.json");
+            if local.exists() {
+                Some(local)
+            } else {
+                default_data_dir().ok().map(|d| d.join("policy.json"))
+            }
+        } else {
+            None
+        }
+    });
+
+    let mut policy = match resolved_policy_path.as_deref() {
+        Some(p) if p.exists() => Policy::load(Some(p)).unwrap_or_else(|e| fatal(&e)),
+        Some(_) if dash_addr.is_some() => Policy::default(),
+        Some(p) => Policy::load(Some(p)).unwrap_or_else(|e| fatal(&e)),
+        None => Policy::load(None).unwrap_or_else(|e| fatal(&e)),
+    };
     let cli_project =
         parse_flag_value(&args, "--project").or_else(|| std::env::var("NOCTIS_PROJECT").ok());
     if let Some(ref proj) = cli_project
         && let Err(e) = policy.lock_project(proj)
     {
         fatal(&format!("nilai --project tidak valid: {e}"));
+    }
+
+    if args.iter().any(|a| a == "--install-service") {
+        let p = resolved_policy_path
+            .clone()
+            .unwrap_or_else(|| default_data_dir().map(|d| d.join("policy.json")).unwrap_or_else(|_| PathBuf::from("./policy.json")));
+        let bind = dash_addr.as_deref().unwrap_or("127.0.0.1:8788");
+        match install_service(&p, bind) {
+            Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()),
+            Err(e) => fatal(&e),
+        }
+        return;
     }
 
     let ctx = AppContext::new(policy);
@@ -82,6 +137,12 @@ async fn main() {
     }
 
     let registry = Arc::new(build_registry());
+    if let Some(bind_addr) = dash_addr {
+        if let Err(e) = run_dashboard(&bind_addr, ctx, resolved_policy_path, quick_setup).await {
+            fatal(&e);
+        }
+        return;
+    }
     if let Some(bind_addr) = parse_flag_value(&args, "--http") {
         if let Err(e) = run_http(&bind_addr, registry, ctx).await {
             fatal(&e);
@@ -132,7 +193,13 @@ fn fatal(msg: &str) -> ! {
 
 fn print_help() {
     println!(
-        "noctis-mcp-gw {}\n\nOpsi:\n  --init                Buat folder data privat (~/.local/share/noctis-mcp-gw) & policy.json aman\n  --register-agy        Gabungkan dengan --init untuk mendaftarkan ke ~/.gemini/config/mcp_config.json\n  --data-dir <DIR>      Folder data kustom untuk --init (opsional)\n  --force               Timpa policy.json yang sudah ada saat --init\n  --policy <FILE>       Muat file policy JSON (atau env NOCTIS_POLICY)\n  --project <NAME>      Kunci sesi ke 1 proyek / filter --export (atau env NOCTIS_PROJECT)\n  --agent <ID>          Identitas agen untuk stdio / --register-agy (atau env NOCTIS_AGENT)\n  --http <HOST:PORT>    Jalankan Streamable HTTP daemon (/mcp + /health, wajib Bearer auth)\n  --hash-token <SECRET> Cetak SHA-256 hex untuk field auth_tokens di policy.json\n  --export <FILE>       Ekspor memori SQLite ke JSON portabel\n  --import <FILE>       Impor memori dari JSON (--mode merge|overwrite)\n  --vacuum              Bersihkan memori/claim kadaluwarsa & padatkan SQLite\n  --sync-map            Regenerasi MAP.md dari struktur src/ & registri tool\n  -h, --help            Tampilkan bantuan ini",
+        "noctis-mcp-gw {}\n\nOpsi:\n  --init                Buat folder data privat (~/.local/share/noctis-mcp-gw) & policy.json aman\n  --register-agy        Gabungkan dengan --init untuk mendaftarkan ke ~/.gemini/config/mcp_config.json\n  --data-dir <DIR>      Folder data kustom untuk --init (opsional)\n  --force               Timpa policy.json yang sudah ada saat --init\n  --policy <FILE>       Muat file policy JSON (atau env NOCTIS_POLICY)\n  --project <NAME>      Kunci sesi ke 1 proyek / filter --export (atau env NOCTIS_PROJECT)\n  --agent <ID>          Identitas agen untuk stdio / --register-agy (atau env NOCTIS_AGENT)\n  --http <HOST:PORT>      Jalankan Streamable HTTP daemon (/mcp + /health + /monitor bila monitor_tokens diisi)
+  --dashboard <HOST:PORT> Jalankan Web Dashboard & /metrics (masuk First-Run Setup bila belum ada monitor_tokens)
+  --setup                 Shortcut: jalankan First-Run Setup Wizard di http://127.0.0.1:8788/monitor (auto-buka browser)
+  --quick-setup           Gabungkan dengan --dashboard 127.0.0.1:<PORT> untuk lewati kode setup 1x pakai
+  --install-service       Pasang background service OS (systemd --user / LaunchAgent) untuk dashboard
+  --uninstall-service     Hapus background service dashboard OS
+  --gen-signing-key       Buat pasangan kunci Ed25519 (PEM untuk GitHub Secret + public_hex untuk verifikasi update)\n  --hash-token <SECRET> Cetak SHA-256 hex untuk field auth_tokens di policy.json\n  --export <FILE>       Ekspor memori SQLite ke JSON portabel\n  --import <FILE>       Impor memori dari JSON (--mode merge|overwrite)\n  --vacuum              Bersihkan memori/claim kadaluwarsa & padatkan SQLite\n  --sync-map            Regenerasi MAP.md dari struktur src/ & registri tool\n  -h, --help            Tampilkan bantuan ini",
         env!("CARGO_PKG_VERSION")
     );
 }

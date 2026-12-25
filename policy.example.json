@@ -25,5 +25,24 @@
       "role": "write",
       "allowed_projects": ["*"]
     }
-  ]
+  ],
+  "monitor_tokens": [
+    {
+      "agent_id": "ops-admin",
+      "token_sha256": "GANTI_DENGAN_HASIL_noctis-mcp-gw_--hash-token_RAHASIA_MONITOR",
+      "role": "admin",
+      "allowed_projects": ["*"]
+    },
+    {
+      "agent_id": "viewer-ro",
+      "token_sha256": "GANTI_DENGAN_HASIL_noctis-mcp-gw_--hash-token_RAHASIA_VIEWER",
+      "role": "read",
+      "allowed_projects": ["*"]
+    }
+  ],
+  "update_enabled": false,
+  "update_repo": "sekadau-online/noctis-mcp-gw",
+  "update_public_key_hex": null,
+  "alert_webhook_url": null,
+  "alert_error_threshold": 5
 }

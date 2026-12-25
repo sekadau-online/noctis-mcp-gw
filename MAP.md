@@ -26,8 +26,8 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/browser/launcher.rs` | 160 | `BrowserPool`, `new`, `acquire_page_slot`, `available_slots`, `ws_url`, `is_running`, `shutdown` |
 | `src/browser/mod.rs` | 4 | — |
 | `src/helpers/atomic_io.rs` | 52 | `write_atomic` |
-| `src/helpers/audit.rs` | 125 | `AuditLogger`, `new`, `record`, `redact_value` |
-| `src/helpers/auth.rs` | 146 | `AgentRole`, `TokenPolicyEntry`, `CallerContext`, `local_stdio`, `require_write`, `check_project_allowed`, `sha256_hex`, `ct_eq`, `authenticate_bearer` |
+| `src/helpers/audit.rs` | 171 | `AuditLogger`, `new`, `path`, `record`, `record_ctx`, `record_full`, `redact_value` |
+| `src/helpers/auth.rs` | 232 | `AgentRole`, `MonitorRole`, `MonitorTokenEntry`, `MonitorCaller`, `require_admin`, `allows_project`, `allows_all_projects`, `TokenPolicyEntry`, `CallerContext`, `local_stdio`, `require_write`, `check_project_allowed`, `sha256_hex`, `ct_eq`, `authenticate_bearer`, `authenticate_monitor_token`, `extract_bearer` |
 | `src/helpers/img_opt.rs` | 66 | `OptimizedImage`, `optimize_to_jpeg` |
 | `src/helpers/mod.rs` | 9 | — |
 | `src/helpers/path_guard.rs` | 99 | `validate_project_id`, `ensure_root`, `project_root`, `resolve_inside` |
@@ -35,22 +35,40 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/helpers/setup.rs` | 173 | `default_data_dir`, `default_agy_mcp_config`, `InitOutcome`, `init_data_dir`, `register_agy_mcp` |
 | `src/helpers/text_budget.rs` | 78 | `truncate_utf8`, `dedupe_lines` |
 | `src/helpers/url_guard.rs` | 65 | `validate_url` |
-| `src/lib.rs` | 7 | — |
-| `src/main.rs` | 138 | — |
+| `src/lib.rs` | 8 | — |
+| `src/main.rs` | 205 | — |
 | `src/map_sync.rs` | 115 | `MAX_SOURCE_LINES`, `ModuleEntry`, `scan_sources`, `render_map`, `write_map` |
-| `src/mcp/http_codec.rs` | 232 | `MAX_HEADER_BYTES`, `MAX_BODY_BYTES`, `READ_TIMEOUT`, `ParsedHttpRequest`, `read_http_request`, `try_decode_chunked`, `send_json_with_headers`, `send_json`, `send_empty`, `send_rate_limited` |
-| `src/mcp/http_server.rs` | 206 | `run_http`, `serve_listener` |
+| `src/mcp/http_codec.rs` | 246 | `MAX_HEADER_BYTES`, `MAX_BODY_BYTES`, `READ_TIMEOUT`, `ParsedHttpRequest`, `read_http_request`, `try_decode_chunked`, `send_bytes_with_headers`, `send_json_with_headers`, `send_json`, `send_empty`, `send_rate_limited` |
+| `src/mcp/http_server.rs` | 217 | `run_http`, `serve_listener`, `is_allowed_origin` |
 | `src/mcp/mod.rs` | 5 | — |
 | `src/mcp/protocol.rs` | 85 | `PROTOCOL_VERSION`, `JsonRpcRequest`, `JsonRpcResponse`, `JsonRpcError`, `ok`, `err`, `ToolDef`, `ContentBlock`, `ToolResult`, `text`, `error`, `mixed` |
 | `src/mcp/registry.rs` | 84 | `BoxFuture`, `AppContext`, `new`, `Tool`, `ToolRegistry`, `new`, `register`, `definitions`, `call` |
-| `src/mcp/server.rs` | 123 | `run_stdio`, `handle_request` |
-| `src/memory/claims.rs` | 176 | `claim_acquire`, `claim_release`, `claim_list` |
+| `src/mcp/server.rs` | 142 | `run_stdio`, `handle_request` |
+| `src/memory/claims.rs` | 187 | `claim_acquire`, `claim_release`, `claim_list`, `claim_list_all` |
 | `src/memory/mod.rs` | 5 | — |
 | `src/memory/portability.rs` | 166 | `ImportMode`, `ImportReport`, `export_bundle_json`, `export_to_file`, `import_bundle_json` |
 | `src/memory/query.rs` | 176 | `tokenize_fts`, `build_fts_queries`, `recall_rows`, `read_stats`, `vacuum_db`, `row_to_record` |
 | `src/memory/schema.rs` | 163 | `VALID_KINDS`, `normalize_kind`, `MemoryRecord`, `UpsertMemory`, `ClaimRecord`, `MemoryStats`, `ExportBundle`, `INIT_SQL`, `migrate_schema` |
 | `src/memory/store.rs` | 229 | `MemoryStore`, `new`, `upsert`, `archive`, `recall`, `vacuum`, `stats_if_exists` |
-| `src/policy.rs` | 203 | `Policy`, `load`, `lock_project`, `resolve_project`, `detect_chromium_bin` |
+| `src/monitor/admin_routes.rs` | 105 | `handle_admin_system_route` |
+| `src/monitor/alerts.rs` | 148 | `AlertConfigReq`, `is_allowed_webhook_url`, `notify_alert_async`, `send_webhook_now`, `admin_save_alert_config`, `admin_test_alert` |
+| `src/monitor/assets.rs` | 30 | `MONITOR_CSP`, `SECURITY_HEADERS`, `serve_dashboard_asset` |
+| `src/monitor/audit_read.rs` | 170 | `AuditEvent`, `MonitorFilter`, `parse_query_params`, `filter_from_params`, `read_audit_events`, `event_visible_to`, `render_prometheus` |
+| `src/monitor/data.rs` | 166 | `ReleaseClaimReq`, `UpsertMemoryReq`, `ArchiveMemoryReq`, `list_claims`, `force_release_claim`, `search_memories`, `upsert_memory`, `archive_memory`, `export_memories` |
+| `src/monitor/keygen.rs` | 73 | `GeneratedSigningKey`, `generate_ed25519_keypair`, `format_keypair` |
+| `src/monitor/metrics.rs` | 237 | `TimeBucket`, `ToolMetric`, `CountMetric`, `OverviewPayload`, `build_overview` |
+| `src/monitor/mod.rs` | 17 | — |
+| `src/monitor/outputs.rs` | 106 | `OutputItem`, `list_outputs`, `read_output_file` |
+| `src/monitor/routes.rs` | 220 | `handle_monitor_request` |
+| `src/monitor/server.rs` | 93 | `run_dashboard`, `serve_dashboard_listener`, `serve_dashboard_runtime` |
+| `src/monitor/service.rs` | 155 | `open_browser`, `schedule_restart`, `service_status`, `install_service`, `uninstall_service` |
+| `src/monitor/sessions.rs` | 155 | `MONITOR_COOKIE_NAME`, `MonitorSessionStore`, `new`, `create`, `get`, `revoke`, `has_forbidden_query_token`, `extract_cookie`, `resolve_monitor_caller`, `build_session_cookie`, `is_https_forwarded` |
+| `src/monitor/setup_flow.rs` | 245 | `FirstRunSetupReq`, `AdminInitReq`, `AdminRegisterAgyReq`, `public_setup_info`, `admin_setup_status`, `complete_first_run`, `admin_run_init`, `admin_register_agy` |
+| `src/monitor/setup_tokens.rs` | 171 | `AdminAddTokenReq`, `AdminDeleteTokenReq`, `ToggleUpdateReq`, `AdminAddMcpTokenReq`, `admin_add_token`, `admin_delete_token`, `admin_toggle_update`, `admin_add_mcp_token`, `admin_delete_mcp_token` |
+| `src/monitor/state.rs` | 115 | `MonitorRuntime`, `from_context`, `current_ctx`, `needs_setup`, `setup_requires_code`, `verify_setup_code`, `reload_policy`, `is_loopback_bind` |
+| `src/monitor/updater.rs` | 230 | `UpdateCheckInfo`, `UpdateApplyResult`, `current_target`, `rollback_path`, `check_update`, `apply_update`, `rollback_update` |
+| `src/monitor/updater_verify.rs` | 185 | `is_allowed_release_url`, `is_valid_repo_slug`, `parse_semver`, `is_newer_semver`, `verify_ed25519_signature`, `parse_sha256sums`, `verify_sha256_bytes`, `extract_binary_safe` |
+| `src/policy.rs` | 228 | `Policy`, `load`, `lock_project`, `resolve_project`, `detect_chromium_bin` |
 | `src/tools/coord_claim.rs` | 117 | `CoordClaimTool` |
 | `src/tools/doc_render.rs` | 195 | `DocRenderTool`, `wrap_markdown_design` |
 | `src/tools/gw_status.rs` | 68 | `GwStatusTool` |

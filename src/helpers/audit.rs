@@ -9,8 +9,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 struct AuditEntry<'a> {
     ts_ms: u128,
     tool: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<&'a str>,
     ok: bool,
     duration_ms: u128,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncated: Option<bool>,
     summary: &'a str,
     args: Value,
 }
@@ -27,7 +35,41 @@ impl AuditLogger {
         Self { path, max_bytes: max_bytes.max(1024) }
     }
 
+    pub fn path(&self) -> Option<&PathBuf> {
+        self.path.as_ref()
+    }
+
     pub fn record(&self, tool: &str, args: &Value, ok: bool, duration_ms: u128, summary: &str) {
+        self.record_full(tool, None, None, args, ok, duration_ms, None, None, summary);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_ctx(
+        &self,
+        tool: &str,
+        agent: Option<&str>,
+        project: Option<&str>,
+        args: &Value,
+        ok: bool,
+        duration_ms: u128,
+        summary: &str,
+    ) {
+        self.record_full(tool, agent, project, args, ok, duration_ms, None, None, summary);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_full(
+        &self,
+        tool: &str,
+        agent: Option<&str>,
+        project: Option<&str>,
+        args: &Value,
+        ok: bool,
+        duration_ms: u128,
+        response_bytes: Option<usize>,
+        truncated: Option<bool>,
+        summary: &str,
+    ) {
         let Some(ref path) = self.path else { return };
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty() {
@@ -46,8 +88,12 @@ impl AuditLogger {
         let entry = AuditEntry {
             ts_ms,
             tool,
+            agent: agent.map(str::trim).filter(|s| !s.is_empty()),
+            project: project.map(str::trim).filter(|s| !s.is_empty()),
             ok,
             duration_ms,
+            response_bytes,
+            truncated,
             summary,
             args: redact_value(args),
         };
