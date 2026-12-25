@@ -49,7 +49,7 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/memory/portability.rs` | 166 | `ImportMode`, `ImportReport`, `export_bundle_json`, `export_to_file`, `import_bundle_json` |
 | `src/memory/query.rs` | 176 | `tokenize_fts`, `build_fts_queries`, `recall_rows`, `read_stats`, `vacuum_db`, `row_to_record` |
 | `src/memory/schema.rs` | 163 | `VALID_KINDS`, `normalize_kind`, `MemoryRecord`, `UpsertMemory`, `ClaimRecord`, `MemoryStats`, `ExportBundle`, `INIT_SQL`, `migrate_schema` |
-| `src/memory/store.rs` | 223 | `MemoryStore`, `new`, `upsert`, `archive`, `recall`, `vacuum`, `stats_if_exists` |
+| `src/memory/store.rs` | 229 | `MemoryStore`, `new`, `upsert`, `archive`, `recall`, `vacuum`, `stats_if_exists` |
 | `src/policy.rs` | 203 | `Policy`, `load`, `lock_project`, `resolve_project`, `detect_chromium_bin` |
 | `src/tools/coord_claim.rs` | 117 | `CoordClaimTool` |
 | `src/tools/doc_render.rs` | 195 | `DocRenderTool`, `wrap_markdown_design` |
