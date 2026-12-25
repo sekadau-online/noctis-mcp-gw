@@ -163,6 +163,11 @@ impl MemoryStore {
     }
 
     pub fn stats_if_exists(&self) -> MemoryStats {
+        if let Ok(guard) = self.conn.lock()
+            && let Some(c) = guard.as_ref()
+        {
+            return read_stats(c).unwrap_or_default();
+        }
         if !self.db_path.exists() {
             return MemoryStats::default();
         }
@@ -219,5 +224,6 @@ mod tests {
         assert!(conflict.unwrap_err().contains("konflik versi"));
         assert_eq!(store.vacuum().unwrap(), (0, 0));
         let _ = std::fs::remove_file(&p);
+        assert_eq!(store.stats_if_exists().active, 1);
     }
 }
