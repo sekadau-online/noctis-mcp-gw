@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    name: Rust (clippy + test + guards)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect code changes
+        id: changes
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          [ -n "$base" ] || base="${{ github.event.before }}"
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$base" HEAD | grep -qvE '^(docs/|.*\.md$|LICENSE)'; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip heavy steps (docs only)
+        if: steps.changes.outputs.docs_only == 'true'
+        run: echo "docs/markdown-only change set — skipping Rust compile/test."
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.changes.outputs.docs_only != 'true'
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.changes.outputs.docs_only != 'true'
+        with:
+          prefix-key: ci-v1
+          cache-on-failure: true
+
+      - name: Lint (clippy)
+        if: steps.changes.outputs.docs_only != 'true'
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test (unit + anti-godfile + MAP.md sync + HTTP auth)
+        if: steps.changes.outputs.docs_only != 'true'
+        run: cargo test

@@ -1,0 +1,107 @@
+use noctis_mcp_gw::helpers::auth::{CallerContext, sha256_hex};
+use noctis_mcp_gw::map_sync::write_map;
+use noctis_mcp_gw::mcp::http_server::run_http;
+use noctis_mcp_gw::mcp::registry::AppContext;
+use noctis_mcp_gw::mcp::server::run_stdio;
+use noctis_mcp_gw::memory::portability::{ImportMode, export_to_file, import_bundle_json};
+use noctis_mcp_gw::policy::Policy;
+use noctis_mcp_gw::tools::build_registry;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print_help();
+        return;
+    }
+    if let Some(secret) = parse_flag_value(&args, "--hash-token") {
+        println!("{}", sha256_hex(&secret));
+        return;
+    }
+    if args.iter().any(|a| a == "--sync-map") {
+        let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match write_map(&root) {
+            Ok(p) => println!("MAP disinkronkan: {}", p.display()),
+            Err(e) => fatal(&e),
+        }
+        return;
+    }
+
+    let policy_path = parse_flag_value(&args, "--policy")
+        .or_else(|| std::env::var("NOCTIS_POLICY").ok())
+        .map(PathBuf::from);
+    let mut policy = Policy::load(policy_path.as_deref()).unwrap_or_else(|e| fatal(&e));
+    let cli_project =
+        parse_flag_value(&args, "--project").or_else(|| std::env::var("NOCTIS_PROJECT").ok());
+    if let Some(ref proj) = cli_project
+        && let Err(e) = policy.lock_project(proj) {
+            fatal(&format!("nilai --project tidak valid: {e}"));
+        }
+
+    let ctx = AppContext::new(policy);
+
+    if args.iter().any(|a| a == "--vacuum") {
+        match ctx.memory.vacuum() {
+            Ok((m, c)) => println!("Vacuum selesai: {m} memori kadaluwarsa & {c} claim kadaluwarsa dihapus"),
+            Err(e) => fatal(&e),
+        }
+        return;
+    }
+    if let Some(out_file) = parse_flag_value(&args, "--export") {
+        match export_to_file(&ctx.memory, cli_project.as_deref(), &PathBuf::from(&out_file)) {
+            Ok(n) => println!("Berhasil ekspor {n} memori ke {out_file}"),
+            Err(e) => fatal(&e),
+        }
+        return;
+    }
+    if let Some(in_file) = parse_flag_value(&args, "--import") {
+        let mode = match parse_flag_value(&args, "--mode").as_deref() {
+            Some("overwrite") => ImportMode::Overwrite,
+            _ => ImportMode::Merge,
+        };
+        let raw = std::fs::read_to_string(&in_file)
+            .unwrap_or_else(|e| fatal(&format!("gagal baca {in_file}: {e}")));
+        match import_bundle_json(&ctx.memory, &raw, mode) {
+            Ok(r) => println!(
+                "Impor selesai ({mode:?}): inserted={}, updated={}, skipped={}",
+                r.inserted, r.updated, r.skipped
+            ),
+            Err(e) => fatal(&e),
+        }
+        return;
+    }
+
+    let registry = Arc::new(build_registry());
+    if let Some(bind_addr) = parse_flag_value(&args, "--http") {
+        if let Err(e) = run_http(&bind_addr, registry, ctx).await {
+            fatal(&e);
+        }
+        return;
+    }
+
+    let agent_id = parse_flag_value(&args, "--agent")
+        .or_else(|| std::env::var("NOCTIS_AGENT").ok())
+        .unwrap_or_else(|| "local-stdio".into());
+    let caller = CallerContext::local_stdio(agent_id);
+    if let Err(e) = run_stdio(&registry, &ctx, &caller).await {
+        fatal(&format!("noctis-mcp-gw berhenti dengan error: {e}"));
+    }
+}
+
+fn parse_flag_value(args: &[String], flag: &str) -> Option<String> {
+    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
+}
+
+fn fatal(msg: &str) -> ! {
+    eprintln!("error: {msg}");
+    std::process::exit(1);
+}
+
+fn print_help() {
+    println!(
+        "noctis-mcp-gw {}\n\nOpsi:\n  --policy <FILE>       Muat file policy JSON (atau env NOCTIS_POLICY)\n  --project <NAME>      Kunci sesi ke 1 proyek / filter --export (atau env NOCTIS_PROJECT)\n  --agent <ID>          Identitas agen untuk stdio mode (atau env NOCTIS_AGENT)\n  --http <HOST:PORT>    Jalankan Streamable HTTP daemon (/mcp + /health, wajib Bearer auth)\n  --hash-token <SECRET> Cetak SHA-256 hex untuk field auth_tokens di policy.json\n  --export <FILE>       Ekspor memori SQLite ke JSON portabel\n  --import <FILE>       Impor memori dari JSON (--mode merge|overwrite)\n  --vacuum              Bersihkan memori/claim kadaluwarsa & padatkan SQLite\n  --sync-map            Regenerasi MAP.md dari struktur src/ & registri tool\n  -h, --help            Tampilkan bantuan ini",
+        env!("CARGO_PKG_VERSION")
+    );
+}

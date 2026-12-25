@@ -1,0 +1,125 @@
+use serde::Serialize;
+use serde_json::Value;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Serialize)]
+struct AuditEntry<'a> {
+    ts_ms: u128,
+    tool: &'a str,
+    ok: bool,
+    duration_ms: u128,
+    summary: &'a str,
+    args: Value,
+}
+
+/// Audit logger JSONL ringan dengan redaksi otomatis field sensitif & auto-rotate berbasis ukuran.
+#[derive(Clone, Debug)]
+pub struct AuditLogger {
+    path: Option<PathBuf>,
+    max_bytes: u64,
+}
+
+impl AuditLogger {
+    pub fn new(path: Option<PathBuf>, max_bytes: u64) -> Self {
+        Self { path, max_bytes: max_bytes.max(1024) }
+    }
+
+    pub fn record(&self, tool: &str, args: &Value, ok: bool, duration_ms: u128, summary: &str) {
+        let Some(ref path) = self.path else { return };
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        if let Ok(meta) = std::fs::metadata(path)
+            && meta.len() >= self.max_bytes {
+                let mut rotated = path.as_os_str().to_os_string();
+                rotated.push(".1");
+                let _ = std::fs::rename(path, PathBuf::from(rotated));
+            }
+        let ts_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let entry = AuditEntry {
+            ts_ms,
+            tool,
+            ok,
+            duration_ms,
+            summary,
+            args: redact_value(args),
+        };
+        if let Ok(line) = serde_json::to_string(&entry)
+            && let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(f, "{line}");
+            }
+    }
+}
+
+/// Redaksi field sensitif (token/secret/password/api_key/cookie/header auth) sebelum ditulis ke log.
+pub fn redact_value(val: &Value) -> Value {
+    match val {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in map {
+                let low = k.to_ascii_lowercase();
+                if low.contains("token")
+                    || low.contains("secret")
+                    || low.contains("password")
+                    || low.contains("api_key")
+                    || low.contains("apikey")
+                    || low.contains("auth")
+                    || low.contains("cookie")
+                    || low == "local_storage"
+                    || low == "extra_headers"
+                {
+                    out.insert(k.clone(), Value::String("[REDACTED]".into()));
+                } else {
+                    out.insert(k.clone(), redact_value(v));
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(redact_value).collect()),
+        Value::String(s) if s.len() > 240 => {
+            let mut end = 120.min(s.len());
+            while end > 0 && !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            Value::String(format!("{}…({}B)", &s[..end], s.len()))
+        }
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn redacts_sensitive_keys_and_rotates_oversized_log() {
+        let input = json!({
+            "url": "http://localhost:5173",
+            "api_key": "secret123",
+            "extra_headers": { "X-Key": "abc" },
+            "nested": { "token": "abc" }
+        });
+        let out = redact_value(&input);
+        assert_eq!(out["api_key"], "[REDACTED]");
+        assert_eq!(out["extra_headers"], "[REDACTED]");
+        assert_eq!(out["nested"]["token"], "[REDACTED]");
+
+        let dir = std::env::temp_dir().join(format!("noctis_audit_rot_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log_path = dir.join("audit.jsonl");
+        let logger = AuditLogger::new(Some(log_path.clone()), 1024);
+        for i in 0..20 {
+            logger.record("qa_inspect", &json!({"i": i, "pad": "x".repeat(80)}), true, 1, "ok");
+        }
+        assert!(dir.join("audit.jsonl.1").exists(), "log harus ter-rotate ke audit.jsonl.1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

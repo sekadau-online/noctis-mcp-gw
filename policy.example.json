@@ -1,0 +1,29 @@
+{
+  "allowed_hosts": ["localhost", "127.0.0.1"],
+  "allowed_ports": [5173, 4173, 3000, 8080],
+  "output_dir": "./output",
+  "memory_db": "./memory.db",
+  "audit_log": "./audit.jsonl",
+  "chromium_bin": "/usr/bin/chromium",
+  "require_project_scope": true,
+  "default_claim_ttl_secs": 300,
+  "max_concurrent_pages": 2,
+  "http_rpm_per_agent": 120,
+  "max_audit_bytes": 10485760,
+  "browser_idle_secs": 180,
+  "action_timeout_ms": 12000,
+  "max_text_bytes": 8192,
+  "max_image_width": 1024,
+  "jpeg_quality": 75,
+  "max_actions_per_call": 15,
+  "max_memory_results": 8,
+  "max_memory_content_bytes": 2048,
+  "auth_tokens": [
+    {
+      "agent_id": "agy-dev",
+      "token_sha256": "GANTI_DENGAN_HASIL_noctis-mcp-gw_--hash-token_RAHASIA_ANDA",
+      "role": "write",
+      "allowed_projects": ["*"]
+    }
+  ]
+}
