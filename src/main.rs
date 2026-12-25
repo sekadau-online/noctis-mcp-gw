@@ -1,4 +1,7 @@
 use noctis_mcp_gw::helpers::auth::{CallerContext, sha256_hex};
+use noctis_mcp_gw::helpers::setup::{
+    default_agy_mcp_config, default_data_dir, init_data_dir, register_agy_mcp,
+};
 use noctis_mcp_gw::map_sync::write_map;
 use noctis_mcp_gw::mcp::http_server::run_http;
 use noctis_mcp_gw::mcp::registry::AppContext;
@@ -28,6 +31,10 @@ async fn main() {
         }
         return;
     }
+    if args.iter().any(|a| a == "--init") {
+        run_init(&args);
+        return;
+    }
 
     let policy_path = parse_flag_value(&args, "--policy")
         .or_else(|| std::env::var("NOCTIS_POLICY").ok())
@@ -36,9 +43,10 @@ async fn main() {
     let cli_project =
         parse_flag_value(&args, "--project").or_else(|| std::env::var("NOCTIS_PROJECT").ok());
     if let Some(ref proj) = cli_project
-        && let Err(e) = policy.lock_project(proj) {
-            fatal(&format!("nilai --project tidak valid: {e}"));
-        }
+        && let Err(e) = policy.lock_project(proj)
+    {
+        fatal(&format!("nilai --project tidak valid: {e}"));
+    }
 
     let ctx = AppContext::new(policy);
 
@@ -90,6 +98,29 @@ async fn main() {
     }
 }
 
+fn run_init(args: &[String]) {
+    let data_dir = parse_flag_value(args, "--data-dir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_data_dir().unwrap_or_else(|e| fatal(&e)));
+    let force = args.iter().any(|a| a == "--force");
+    let out = init_data_dir(&data_dir, force).unwrap_or_else(|e| fatal(&e));
+    println!(
+        "Folder data privat siap: {}\nPolicy {}: {}",
+        out.data_dir.display(),
+        if out.created_policy { "dibuat" } else { "sudah ada (dipertahankan)" },
+        out.policy_path.display()
+    );
+    if args.iter().any(|a| a == "--register-agy") {
+        let cfg = parse_flag_value(args, "--mcp-config")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| default_agy_mcp_config().unwrap_or_else(|e| fatal(&e)));
+        let exe = std::env::current_exe().unwrap_or_else(|e| fatal(&format!("gagal baca path binary: {e}")));
+        let agent = parse_flag_value(args, "--agent").unwrap_or_else(|| "agy-main".into());
+        register_agy_mcp(&cfg, &exe, &out.policy_path, &agent).unwrap_or_else(|e| fatal(&e));
+        println!("Terdaftar di MCP config: {}", cfg.display());
+    }
+}
+
 fn parse_flag_value(args: &[String], flag: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
@@ -101,7 +132,7 @@ fn fatal(msg: &str) -> ! {
 
 fn print_help() {
     println!(
-        "noctis-mcp-gw {}\n\nOpsi:\n  --policy <FILE>       Muat file policy JSON (atau env NOCTIS_POLICY)\n  --project <NAME>      Kunci sesi ke 1 proyek / filter --export (atau env NOCTIS_PROJECT)\n  --agent <ID>          Identitas agen untuk stdio mode (atau env NOCTIS_AGENT)\n  --http <HOST:PORT>    Jalankan Streamable HTTP daemon (/mcp + /health, wajib Bearer auth)\n  --hash-token <SECRET> Cetak SHA-256 hex untuk field auth_tokens di policy.json\n  --export <FILE>       Ekspor memori SQLite ke JSON portabel\n  --import <FILE>       Impor memori dari JSON (--mode merge|overwrite)\n  --vacuum              Bersihkan memori/claim kadaluwarsa & padatkan SQLite\n  --sync-map            Regenerasi MAP.md dari struktur src/ & registri tool\n  -h, --help            Tampilkan bantuan ini",
+        "noctis-mcp-gw {}\n\nOpsi:\n  --init                Buat folder data privat (~/.local/share/noctis-mcp-gw) & policy.json aman\n  --register-agy        Gabungkan dengan --init untuk mendaftarkan ke ~/.gemini/config/mcp_config.json\n  --data-dir <DIR>      Folder data kustom untuk --init (opsional)\n  --force               Timpa policy.json yang sudah ada saat --init\n  --policy <FILE>       Muat file policy JSON (atau env NOCTIS_POLICY)\n  --project <NAME>      Kunci sesi ke 1 proyek / filter --export (atau env NOCTIS_PROJECT)\n  --agent <ID>          Identitas agen untuk stdio / --register-agy (atau env NOCTIS_AGENT)\n  --http <HOST:PORT>    Jalankan Streamable HTTP daemon (/mcp + /health, wajib Bearer auth)\n  --hash-token <SECRET> Cetak SHA-256 hex untuk field auth_tokens di policy.json\n  --export <FILE>       Ekspor memori SQLite ke JSON portabel\n  --import <FILE>       Impor memori dari JSON (--mode merge|overwrite)\n  --vacuum              Bersihkan memori/claim kadaluwarsa & padatkan SQLite\n  --sync-map            Regenerasi MAP.md dari struktur src/ & registri tool\n  -h, --help            Tampilkan bantuan ini",
         env!("CARGO_PKG_VERSION")
     );
 }

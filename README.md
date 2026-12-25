@@ -19,8 +19,17 @@ cargo test
 cargo build --release
 ```
 
+## Quick Setup (1 Perintah di PC / Server Baru)
+Setelah mengunduh binary dari **GitHub Releases** (atau menjalankan `cargo build --release`), jalankan:
+```bash
+# Buat folder data privat (~/.local/share/noctis-mcp-gw, chmod 700) + policy.json (chmod 600)
+# sekaligus daftarkan ke ~/.gemini/config/mcp_config.json tanpa menghapus server MCP lain:
+./target/release/noctis-mcp-gw --init --register-agy
+```
+Data runtime (`memory.db`, `output/`, `audit.jsonl`, `policy.json`) terisolasi sepenuhnya di luar repo Git agar proyek privat tidak pernah bocor ke repositori publik.
+
 ## Konfigurasi Policy & Multi-Project
-Salin contoh kebijakan lalu sesuaikan:
+Atau salin contoh kebijakan secara manual lalu sesuaikan:
 ```bash
 cp policy.example.json policy.json
 ```

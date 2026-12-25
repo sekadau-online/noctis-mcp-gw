@@ -29,13 +29,14 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/helpers/audit.rs` | 125 | `AuditLogger`, `new`, `record`, `redact_value` |
 | `src/helpers/auth.rs` | 146 | `AgentRole`, `TokenPolicyEntry`, `CallerContext`, `local_stdio`, `require_write`, `check_project_allowed`, `sha256_hex`, `ct_eq`, `authenticate_bearer` |
 | `src/helpers/img_opt.rs` | 66 | `OptimizedImage`, `optimize_to_jpeg` |
-| `src/helpers/mod.rs` | 8 | — |
+| `src/helpers/mod.rs` | 9 | — |
 | `src/helpers/path_guard.rs` | 99 | `validate_project_id`, `ensure_root`, `project_root`, `resolve_inside` |
 | `src/helpers/rate_limit.rs` | 55 | `RateLimiter`, `new`, `check` |
+| `src/helpers/setup.rs` | 173 | `default_data_dir`, `default_agy_mcp_config`, `InitOutcome`, `init_data_dir`, `register_agy_mcp` |
 | `src/helpers/text_budget.rs` | 78 | `truncate_utf8`, `dedupe_lines` |
 | `src/helpers/url_guard.rs` | 65 | `validate_url` |
 | `src/lib.rs` | 7 | — |
-| `src/main.rs` | 107 | — |
+| `src/main.rs` | 138 | — |
 | `src/map_sync.rs` | 115 | `MAX_SOURCE_LINES`, `ModuleEntry`, `scan_sources`, `render_map`, `write_map` |
 | `src/mcp/http_codec.rs` | 232 | `MAX_HEADER_BYTES`, `MAX_BODY_BYTES`, `READ_TIMEOUT`, `ParsedHttpRequest`, `read_http_request`, `try_decode_chunked`, `send_json_with_headers`, `send_json`, `send_empty`, `send_rate_limited` |
 | `src/mcp/http_server.rs` | 206 | `run_http`, `serve_listener` |
