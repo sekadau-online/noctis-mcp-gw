@@ -56,7 +56,7 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/monitor/audit_read.rs` | 170 | `AuditEvent`, `MonitorFilter`, `parse_query_params`, `filter_from_params`, `read_audit_events`, `event_visible_to`, `render_prometheus` |
 | `src/monitor/data.rs` | 166 | `ReleaseClaimReq`, `UpsertMemoryReq`, `ArchiveMemoryReq`, `list_claims`, `force_release_claim`, `search_memories`, `upsert_memory`, `archive_memory`, `export_memories` |
 | `src/monitor/keygen.rs` | 73 | `GeneratedSigningKey`, `generate_ed25519_keypair`, `format_keypair` |
-| `src/monitor/metrics.rs` | 237 | `TimeBucket`, `ToolMetric`, `CountMetric`, `OverviewPayload`, `build_overview` |
+| `src/monitor/metrics.rs` | 238 | `TimeBucket`, `ToolMetric`, `CountMetric`, `OverviewPayload`, `build_overview` |
 | `src/monitor/mod.rs` | 17 | — |
 | `src/monitor/outputs.rs` | 106 | `OutputItem`, `list_outputs`, `read_output_file` |
 | `src/monitor/routes.rs` | 220 | `handle_monitor_request` |

@@ -18,28 +18,28 @@
   );
 </script>
 
-<div class="card stack" style="gap: 10px">
+<div class="card stack" style="gap: 8px">
   <div class="between">
-    <strong>Latensi &amp; Volume per Tool</strong>
+    <strong style="font-size: 14px">Latensi &amp; Volume per Tool</strong>
     {#if selectedTool}
-      <button class="btn btn-sm" onclick={() => onSelectTool('')}>Reset: {selectedTool}</button>
+      <button class="btn btn-sm btn-primary" onclick={() => onSelectTool('')}>{selectedTool} ×</button>
     {/if}
   </div>
 
   {#if tools.length === 0}
-    <div class="muted" style="padding: 24px 0; text-align: center">Belum ada panggilan tool.</div>
+    <div class="muted" style="padding: 20px 0; text-align: center">Belum ada panggilan tool.</div>
   {:else}
-    <div class="stack" style="gap: 8px">
+    <div class="stack" style="gap: 6px">
       {#each rows as { t, avgPct, p95Pct }}
         <button
           type="button"
           class={['tool-row', selectedTool === t.tool && 'active']}
           onclick={() => onSelectTool(selectedTool === t.tool ? '' : t.tool)}
         >
-          <div class="between" style="font-size: 12px">
+          <div class="between" style="font-size: 12px; gap: 6px">
             <span class="mono"><strong>{t.tool}</strong></span>
-            <span class="mono muted">
-              {t.total}x ({t.err > 0 ? `${t.err} err, ` : ''}avg {t.avg_ms}ms / p95 {t.p95_ms}ms{t.est_tokens > 0 ? ` • ~${t.est_tokens} tok` : ''})
+            <span class="mono muted" style="font-size: 11px">
+              {t.total}x {#if t.err > 0}<span style="color: #fda4af">({t.err} err)</span>{/if} • {t.avg_ms}/{t.p95_ms}ms{t.est_tokens > 0 ? ` • ~${t.est_tokens}t` : ''}
             </span>
           </div>
           <div class="track">
@@ -56,36 +56,21 @@
   .tool-row {
     width: 100%;
     text-align: left;
-    background: transparent;
+    background: rgba(8, 13, 26, 0.45);
     border: 1px solid transparent;
-    border-radius: 7px;
+    border-radius: 8px;
     padding: 6px 8px;
     cursor: pointer;
     display: flex;
     flex-direction: column;
     gap: 5px;
+    transition: background 0.14s, border-color 0.14s;
   }
   .tool-row:hover, .tool-row.active {
-    background: rgba(56, 189, 248, 0.08);
+    background: rgba(56, 189, 248, 0.09);
     border-color: rgba(56, 189, 248, 0.45);
   }
-  .track {
-    position: relative;
-    height: 8px;
-    border-radius: 99px;
-    background: #0d1426;
-    overflow: hidden;
-  }
-  .bar-p95 {
-    position: absolute;
-    inset: 0 auto 0 0;
-    background: rgba(167, 139, 250, 0.45);
-    border-radius: 99px;
-  }
-  .bar-avg {
-    position: absolute;
-    inset: 0 auto 0 0;
-    background: var(--accent);
-    border-radius: 99px;
-  }
+  .track { position: relative; height: 6px; border-radius: 99px; background: #080d1a; overflow: hidden; }
+  .bar-p95 { position: absolute; inset: 0 auto 0 0; background: rgba(167, 139, 250, 0.42); border-radius: 99px; transition: width 0.25s; }
+  .bar-avg { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #0284c7, #38bdf8); border-radius: 99px; transition: width 0.25s; }
 </style>

@@ -229,7 +229,8 @@ fn latency_stats(durs: &mut [u64]) -> (u64, u64) {
     if durs.is_empty() { return (0, 0); }
     durs.sort_unstable();
     let sum: u64 = durs.iter().copied().sum();
-    (sum / (durs.len() as u64), durs[((durs.len() - 1) * 95) / 100])
+    let p95_idx = ((durs.len() * 95).div_ceil(100)).saturating_sub(1).min(durs.len() - 1);
+    (sum / (durs.len() as u64), durs[p95_idx])
 }
 
 fn now_ms() -> u64 {
