@@ -43,6 +43,20 @@ jobs:
         if: steps.changes.outputs.docs_only == 'true'
         run: echo "docs/markdown-only change set — skipping Rust compile/test."
 
+      - uses: actions/setup-node@v4
+        if: steps.changes.outputs.docs_only != 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Check & Build Svelte 5 Dashboard
+        if: steps.changes.outputs.docs_only != 'true'
+        run: |
+          npm --prefix dashboard ci
+          npm --prefix dashboard run check
+          npm --prefix dashboard run build
+
       - uses: dtolnay/rust-toolchain@stable
         if: steps.changes.outputs.docs_only != 'true'
         with:

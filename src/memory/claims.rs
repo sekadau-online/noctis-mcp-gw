@@ -127,17 +127,28 @@ impl MemoryStore {
 
     pub fn claim_list(&self, project: &str) -> Result<Vec<ClaimRecord>, String> {
         let proj = clean_id(project, "project")?;
+        self.claim_list_filtered(Some(&proj))
+    }
+
+    /// Daftar seluruh claim aktif lintas proyek (untuk dashboard monitor; dibersihkan bila expired).
+    pub fn claim_list_all(&self) -> Result<Vec<ClaimRecord>, String> {
+        self.claim_list_filtered(None)
+    }
+
+    fn claim_list_filtered(&self, project: Option<&str>) -> Result<Vec<ClaimRecord>, String> {
         let now = now_secs();
         self.with_conn(|c| {
             let _ = c.execute("DELETE FROM claims WHERE expires_at <= ?1", params![now]);
             let mut stmt = c
                 .prepare(
                     "SELECT project, resource, owner, purpose, acquired_at, expires_at
-                     FROM claims WHERE project = ?1 AND expires_at > ?2 ORDER BY resource",
+                     FROM claims
+                     WHERE expires_at > ?1 AND (?2 IS NULL OR project = ?2)
+                     ORDER BY project, resource",
                 )
                 .map_err(|e| format!("gagal list claims: {e}"))?;
             let rows = stmt
-                .query_map(params![proj, now], |r| {
+                .query_map(params![now, project], |r| {
                     let exp: i64 = r.get(5)?;
                     Ok(ClaimRecord {
                         project: r.get(0)?,

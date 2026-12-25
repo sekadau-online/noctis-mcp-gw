@@ -74,6 +74,43 @@ Batas default:
    ```
    Endpoint aktif: `POST http://127.0.0.1:8787/mcp` (header `Authorization: Bearer <TOKEN>`) dan `GET http://127.0.0.1:8787/health`.
 
+## Mode 3: Web Dashboard Interaktif (Svelte 5 + TS), Setup Wizard UI, `/metrics`, & Safe Self-Update
+Dashboard Svelte 5 di-embed langsung ke single binary Rust (tanpa runtime Node saat produksi) dan **wajib autentikasi** (*fail-closed*).
+
+### Cara Termudah (First-Run Setup Wizard di Browser — Tanpa Edit JSON!)
+1. **Mode Instan Tanpa Kode (khusus lokal `127.0.0.1`, paling ramah user non-teknis):**
+   ```bash
+   ./target/release/noctis-mcp-gw --setup
+   ```
+   Lalu buka `http://127.0.0.1:8788/monitor` — buat token admin, centang *Inisialisasi Folder Data* & *Daftarkan ke Antigravity*, klik **Pasang & Masuk Dashboard**.
+2. **Mode Aman Dengan Kode Setup 1x Pakai (default `--dashboard` bila belum ada `monitor_tokens`):**
+   ```bash
+   ./target/release/noctis-mcp-gw --dashboard 127.0.0.1:8788
+   ```
+   Salin kode `SETUP-XXXX-XXXX` dari terminal ke form wizard di `http://127.0.0.1:8788/monitor` (tambahkan `--quick-setup` pada bind `127.0.0.1` bila ingin melewati kode).
+3. Setelah terpasang, wizard otomatis **terkunci permanen**. Admin tetap bisa memicu ulang **Inisialisasi Folder Data**, **Daftarkan ke Antigravity (`mcp_config.json`)**, kelola akun monitor (`read`/`admin`), toggle `update_enabled`, dan **Self-Update Binary** langsung dari tab **System & Update**.
+
+### Cara Manual (Jika Sudah Punya `policy.json`)
+1. Buat hash token khusus monitor (terpisah dari `auth_tokens` MCP) dan masukkan ke `monitor_tokens` di `policy.json` dengan `role: "read"` atau `"admin"`:
+   ```bash
+   ./target/release/noctis-mcp-gw --hash-token "TOKEN_MONITOR_RAHASIA"
+   ```
+2. Jalankan dashboard standalone (memantau sesi **Stdio** maupun **HTTP** secara real-time):
+   ```bash
+   ./target/release/noctis-mcp-gw --policy policy.json --dashboard 127.0.0.1:8788
+   ```
+   Atau ikut aktif otomatis pada `--http 127.0.0.1:8787` bila `monitor_tokens` diisi.
+   - UI Dashboard: `http://127.0.0.1:8788/monitor` (cookie sesi `HttpOnly; SameSite=Strict`, menolak `?token=` di URL).
+   - Prometheus Metrics: `GET http://127.0.0.1:8788/metrics` (wajib `Authorization: Bearer <TOKEN_MONITOR>` atau sesi cookie).
+   - Self-Update Binary dari UI (khusus `role: "admin"`): aktifkan toggle di UI atau set `"update_enabled": true` (dan opsional `"update_public_key_hex"` Ed25519 64-hex untuk wajib verifikasi `SHA256SUMS.sig`).
+
+### Build Dashboard dari Source (Pengembangan)
+```bash
+npm --prefix dashboard ci
+npm --prefix dashboard run build
+cargo build --release
+```
+
 ## Keamanan & Lisensi
 - Panduan keamanan & pelaporan kerentanan: [`SECURITY.md`](./SECURITY.md)
 - Lisensi: [`MIT License`](./LICENSE) — bebas dipakai, dimodifikasi, dan dibagikan untuk kepentingan bersama (disediakan apa adanya tanpa garansi).

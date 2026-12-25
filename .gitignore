@@ -4,3 +4,5 @@
 memory.db*
 policy.json
 *.log
+/dashboard/node_modules
+/dashboard/dist

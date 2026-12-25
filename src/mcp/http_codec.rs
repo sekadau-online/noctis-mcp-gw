@@ -11,7 +11,9 @@ pub struct ParsedHttpRequest {
     pub method: String,
     pub path: String,
     pub auth_header: Option<String>,
+    pub cookie_header: Option<String>,
     pub origin_header: Option<String>,
+    pub forwarded_proto: Option<String>,
     pub session_id: Option<String>,
     pub body: Vec<u8>,
 }
@@ -56,30 +58,29 @@ pub async fn read_http_request(stream: &mut TcpStream) -> Result<Option<ParsedHt
     let mut content_len: usize = 0;
     let mut is_chunked = false;
     let mut auth_header: Option<String> = None;
+    let mut cookie_header: Option<String> = None;
     let mut origin_header: Option<String> = None;
+    let mut forwarded_proto: Option<String> = None;
     let mut session_id: Option<String> = None;
 
     for h in parsed.headers.iter() {
+        let Ok(val) = std::str::from_utf8(h.value) else { continue };
+        let val = val.trim();
         if h.name.eq_ignore_ascii_case("content-length") {
-            if let Ok(s) = std::str::from_utf8(h.value) {
-                content_len = s.trim().parse().unwrap_or(0);
-            }
+            content_len = val.parse().unwrap_or(0);
         } else if h.name.eq_ignore_ascii_case("transfer-encoding") {
-            if let Ok(s) = std::str::from_utf8(h.value) {
-                is_chunked = s.to_ascii_lowercase().contains("chunked");
-            }
+            is_chunked = val.to_ascii_lowercase().contains("chunked");
         } else if h.name.eq_ignore_ascii_case("authorization") {
-            if let Ok(s) = std::str::from_utf8(h.value) {
-                auth_header = Some(s.trim().to_string());
-            }
+            auth_header = Some(val.to_string());
+        } else if h.name.eq_ignore_ascii_case("cookie") {
+            cookie_header = Some(val.to_string());
         } else if h.name.eq_ignore_ascii_case("origin") {
-            if let Ok(s) = std::str::from_utf8(h.value) {
-                origin_header = Some(s.trim().to_string());
-            }
-        } else if h.name.eq_ignore_ascii_case("mcp-session-id")
-            && let Ok(s) = std::str::from_utf8(h.value) {
-                session_id = Some(s.trim().to_string());
-            }
+            origin_header = Some(val.to_string());
+        } else if h.name.eq_ignore_ascii_case("x-forwarded-proto") {
+            forwarded_proto = Some(val.to_string());
+        } else if h.name.eq_ignore_ascii_case("mcp-session-id") {
+            session_id = Some(val.to_string());
+        }
     }
 
     let mut raw_body = buf[header_end..].to_vec();
@@ -116,7 +117,9 @@ pub async fn read_http_request(stream: &mut TcpStream) -> Result<Option<ParsedHt
         method,
         path,
         auth_header,
+        cookie_header,
         origin_header,
+        forwarded_proto,
         session_id,
         body,
     }))
@@ -180,6 +183,26 @@ pub fn try_decode_chunked(buf: &[u8]) -> Result<Option<Vec<u8>>, (u16, String)> 
     }
 }
 
+pub async fn send_bytes_with_headers(
+    stream: &mut TcpStream,
+    code: u16,
+    reason: &str,
+    content_type: &str,
+    extra_headers: &[(&str, &str)],
+    body: &[u8],
+) -> Result<(), String> {
+    let mut head = format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\n"
+    );
+    for (k, v) in extra_headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()));
+    stream.write_all(head.as_bytes()).await.map_err(|e| e.to_string())?;
+    stream.write_all(body).await.map_err(|e| e.to_string())?;
+    stream.flush().await.map_err(|e| e.to_string())
+}
+
 pub async fn send_json_with_headers(
     stream: &mut TcpStream,
     code: u16,
@@ -187,16 +210,7 @@ pub async fn send_json_with_headers(
     extra_headers: &[(&str, &str)],
     body: &str,
 ) -> Result<(), String> {
-    let mut extra = String::new();
-    for (k, v) in extra_headers {
-        extra.push_str(&format!("{k}: {v}\r\n"));
-    }
-    let resp = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream.write_all(resp.as_bytes()).await.map_err(|e| e.to_string())?;
-    stream.flush().await.map_err(|e| e.to_string())
+    send_bytes_with_headers(stream, code, reason, "application/json", extra_headers, body.as_bytes()).await
 }
 
 pub async fn send_json(stream: &mut TcpStream, code: u16, reason: &str, body: &str) -> Result<(), String> {

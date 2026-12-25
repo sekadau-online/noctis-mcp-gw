@@ -5,6 +5,8 @@ use crate::mcp::http_codec::{
 use crate::mcp::protocol::JsonRpcRequest;
 use crate::mcp::registry::{AppContext, ToolRegistry};
 use crate::mcp::server::handle_request;
+use crate::monitor::routes::handle_monitor_request;
+use crate::monitor::state::MonitorRuntime;
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,6 +56,7 @@ pub async fn serve_listener(
     ctx: AppContext,
 ) -> Result<(), String> {
     let sessions: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let (mon_rt, _) = MonitorRuntime::from_context(ctx.clone(), None, false);
     loop {
         let (stream, _) = listener
             .accept()
@@ -62,8 +65,9 @@ pub async fn serve_listener(
         let reg = Arc::clone(&registry);
         let app = ctx.clone();
         let sess = Arc::clone(&sessions);
+        let mrt = mon_rt.clone();
         tokio::spawn(async move {
-            let _ = handle_connection(stream, &reg, &app, &sess).await;
+            let _ = handle_connection(stream, &reg, &app, &sess, &mrt).await;
         });
     }
 }
@@ -73,6 +77,7 @@ async fn handle_connection(
     registry: &ToolRegistry,
     ctx: &AppContext,
     sessions: &Mutex<HashSet<String>>,
+    mon_rt: &MonitorRuntime,
 ) -> Result<(), String> {
     let Some(req) = read_http_request(&mut stream).await? else {
         return Ok(());
@@ -93,6 +98,12 @@ async fn handle_connection(
             "version": env!("CARGO_PKG_VERSION")
         });
         return send_json(&mut stream, 200, "OK", &payload.to_string()).await;
+    }
+
+    if !ctx.policy.monitor_tokens.is_empty()
+        && handle_monitor_request(&mut stream, &req, clean_path, mon_rt).await?
+    {
+        return Ok(());
     }
 
     if clean_path != "/mcp" {
@@ -165,7 +176,7 @@ async fn handle_connection(
     }
 }
 
-fn is_allowed_origin(origin: &str, allowed_hosts: &[String]) -> bool {
+pub fn is_allowed_origin(origin: &str, allowed_hosts: &[String]) -> bool {
     let Ok(parsed) = Url::parse(origin) else { return false };
     let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else { return false };
     allowed_hosts
