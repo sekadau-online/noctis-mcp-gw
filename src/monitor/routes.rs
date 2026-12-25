@@ -18,6 +18,7 @@ use crate::monitor::sessions::{
     is_https_forwarded, resolve_monitor_caller,
 };
 use crate::monitor::setup_flow::{FirstRunSetupReq, complete_first_run, public_setup_info};
+use crate::monitor::sse::serve_sse_stream;
 use crate::monitor::state::MonitorRuntime;
 use serde::Deserialize;
 use serde_json::json;
@@ -110,6 +111,9 @@ pub async fn handle_monitor_request(
                 );
             }
             send_json_with_headers(stream, 200, "OK", SECURITY_HEADERS, &serde_json::to_string(&ov).unwrap_or_default()).await?;
+        }
+        ("GET", "/api/monitor/stream") => {
+            serve_sse_stream(stream, rt, &caller, filter_from_params(&params)).await?;
         }
         ("GET", "/metrics") => {
             let running = ctx.browser.is_running().await;
