@@ -12,6 +12,7 @@ pub mod service;
 pub mod sessions;
 pub mod setup_flow;
 pub mod setup_tokens;
+pub mod sse;
 pub mod state;
 pub mod updater;
 pub mod updater_verify;

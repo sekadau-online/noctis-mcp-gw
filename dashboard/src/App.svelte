@@ -21,6 +21,7 @@
   let tab = $state<Tab>('overview');
   let overview = $state<OverviewPayload | null>(null);
   let paused = $state(false);
+  let streamMode = $state<'sse' | 'poll' | 'paused'>('sse');
   let toast = $state('');
   let selectedBucketTs = $state<number | null>(null);
 
@@ -99,21 +100,56 @@
 
   $effect(() => {
     if (!me) return;
-    void filter.range_mins;
-    void filter.project;
-    void filter.agent;
-    void filter.tool;
-    void filter.status;
+    if (paused) {
+      streamMode = 'paused';
+      return;
+    }
+    const url = api.streamUrl({
+      range_mins: filter.range_mins,
+      project: filter.project,
+      agent: filter.agent,
+      tool: filter.tool,
+      status: filter.status,
+    });
     selectedBucketTs = null;
-    fetchOverview();
-  });
 
-  $effect(() => {
-    if (!me || paused) return;
-    const id = setInterval(() => {
+    let pollId: ReturnType<typeof setInterval> | null = null;
+    const startPollFallback = () => {
+      if (pollId) return;
+      streamMode = 'poll';
+      pollId = setInterval(() => {
+        fetchOverview();
+      }, 4000);
+    };
+
+    if (typeof EventSource === 'undefined') {
       fetchOverview();
-    }, 4000);
-    return () => clearInterval(id);
+      startPollFallback();
+      return () => {
+        if (pollId) clearInterval(pollId);
+      };
+    }
+
+    const es = new EventSource(url, { withCredentials: true });
+    es.addEventListener('overview', (ev) => {
+      try {
+        overview = JSON.parse((ev as MessageEvent).data) as OverviewPayload;
+        streamMode = 'sse';
+        if (pollId) {
+          clearInterval(pollId);
+          pollId = null;
+        }
+      } catch {
+        // abaikan frame rusak
+      }
+    });
+    es.onerror = () => {
+      startPollFallback();
+    };
+    return () => {
+      es.close();
+      if (pollId) clearInterval(pollId);
+    };
   });
 </script>
 
@@ -158,6 +194,12 @@
         </nav>
 
         <div class="row" style="gap: 6px; margin-left: auto">
+          <span
+            class={`badge hide-sm ${streamMode === 'sse' ? 'badge-ok' : streamMode === 'paused' ? 'badge-warn' : 'badge-accent'}`}
+            title="Mode pembaruan real-time"
+          >
+            {streamMode === 'sse' ? 'SSE LIVE' : streamMode === 'paused' ? 'PAUSED' : 'POLL'}
+          </span>
           <span class="muted mono hide-md" style="font-size: 11.5px">
             {overview ? fmtTime(overview.generated_at_ms) : '—'}
           </span>

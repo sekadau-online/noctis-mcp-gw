@@ -53,18 +53,19 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/monitor/admin_routes.rs` | 105 | `handle_admin_system_route` |
 | `src/monitor/alerts.rs` | 148 | `AlertConfigReq`, `is_allowed_webhook_url`, `notify_alert_async`, `send_webhook_now`, `admin_save_alert_config`, `admin_test_alert` |
 | `src/monitor/assets.rs` | 30 | `MONITOR_CSP`, `SECURITY_HEADERS`, `serve_dashboard_asset` |
-| `src/monitor/audit_read.rs` | 170 | `AuditEvent`, `MonitorFilter`, `parse_query_params`, `filter_from_params`, `read_audit_events`, `event_visible_to`, `render_prometheus` |
+| `src/monitor/audit_read.rs` | 238 | `AuditEvent`, `MonitorFilter`, `FileSig`, `parse_query_params`, `filter_from_params`, `audit_fingerprint`, `read_audit_events`, `event_visible_to`, `render_prometheus` |
 | `src/monitor/data.rs` | 166 | `ReleaseClaimReq`, `UpsertMemoryReq`, `ArchiveMemoryReq`, `list_claims`, `force_release_claim`, `search_memories`, `upsert_memory`, `archive_memory`, `export_memories` |
 | `src/monitor/keygen.rs` | 73 | `GeneratedSigningKey`, `generate_ed25519_keypair`, `format_keypair` |
 | `src/monitor/metrics.rs` | 238 | `TimeBucket`, `ToolMetric`, `CountMetric`, `OverviewPayload`, `build_overview` |
-| `src/monitor/mod.rs` | 17 | — |
+| `src/monitor/mod.rs` | 18 | — |
 | `src/monitor/outputs.rs` | 106 | `OutputItem`, `list_outputs`, `read_output_file` |
-| `src/monitor/routes.rs` | 220 | `handle_monitor_request` |
+| `src/monitor/routes.rs` | 224 | `handle_monitor_request` |
 | `src/monitor/server.rs` | 93 | `run_dashboard`, `serve_dashboard_listener`, `serve_dashboard_runtime` |
 | `src/monitor/service.rs` | 155 | `open_browser`, `schedule_restart`, `service_status`, `install_service`, `uninstall_service` |
 | `src/monitor/sessions.rs` | 155 | `MONITOR_COOKIE_NAME`, `MonitorSessionStore`, `new`, `create`, `get`, `revoke`, `has_forbidden_query_token`, `extract_cookie`, `resolve_monitor_caller`, `build_session_cookie`, `is_https_forwarded` |
 | `src/monitor/setup_flow.rs` | 245 | `FirstRunSetupReq`, `AdminInitReq`, `AdminRegisterAgyReq`, `public_setup_info`, `admin_setup_status`, `complete_first_run`, `admin_run_init`, `admin_register_agy` |
 | `src/monitor/setup_tokens.rs` | 171 | `AdminAddTokenReq`, `AdminDeleteTokenReq`, `ToggleUpdateReq`, `AdminAddMcpTokenReq`, `admin_add_token`, `admin_delete_token`, `admin_toggle_update`, `admin_add_mcp_token`, `admin_delete_mcp_token` |
+| `src/monitor/sse.rs` | 85 | `serve_sse_stream` |
 | `src/monitor/state.rs` | 115 | `MonitorRuntime`, `from_context`, `current_ctx`, `needs_setup`, `setup_requires_code`, `verify_setup_code`, `reload_policy`, `is_loopback_bind` |
 | `src/monitor/updater.rs` | 230 | `UpdateCheckInfo`, `UpdateApplyResult`, `current_target`, `rollback_path`, `check_update`, `apply_update`, `rollback_update` |
 | `src/monitor/updater_verify.rs` | 185 | `is_allowed_release_url`, `is_valid_repo_slug`, `parse_semver`, `is_newer_semver`, `verify_ed25519_signature`, `parse_sha256sums`, `verify_sha256_bytes`, `extract_binary_safe` |

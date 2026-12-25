@@ -42,14 +42,10 @@ export const api = {
   logout: () => reqJson<{ ok: boolean }>('/monitor/logout', { method: 'POST' }),
 
   overview: (f: OverviewFilter) => {
-    const qs = new URLSearchParams();
-    qs.set('range_mins', String(f.range_mins));
-    if (f.project) qs.set('project', f.project);
-    if (f.agent) qs.set('agent', f.agent);
-    if (f.tool) qs.set('tool', f.tool);
-    if (f.status) qs.set('status', f.status);
-    return reqJson<OverviewPayload>(`/api/monitor/overview?${qs.toString()}`);
+    const qs = buildFilterQuery(f);
+    return reqJson<OverviewPayload>(`/api/monitor/overview?${qs}`);
   },
+  streamUrl: (f: OverviewFilter) => `/api/monitor/stream?${buildFilterQuery(f)}`,
 
   claims: (project?: string) => {
     const qs = project ? `?project=${encodeURIComponent(project)}` : '';
@@ -187,6 +183,16 @@ export const api = {
   restartDaemon: () =>
     reqJson<{ ok: boolean; message: string }>('/api/monitor/restart', { method: 'POST' }),
 };
+
+function buildFilterQuery(f: OverviewFilter): string {
+  const qs = new URLSearchParams();
+  qs.set('range_mins', String(f.range_mins));
+  if (f.project) qs.set('project', f.project);
+  if (f.agent) qs.set('agent', f.agent);
+  if (f.tool) qs.set('tool', f.tool);
+  if (f.status) qs.set('status', f.status);
+  return qs.toString();
+}
 
 export function generateRandomToken(prefix = 'noctis-mon-'): string {
   const arr = new Uint8Array(16);
