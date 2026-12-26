@@ -13,7 +13,7 @@
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (!token.trim()) {
-      error = 'Masukkan token monitor dari policy.json';
+      error = 'Masukkan monitor token';
       return;
     }
     loading = true;
@@ -38,22 +38,17 @@
         <span class="badge">HttpOnly Session Auth</span>
       </div>
       <h1 style="margin: 6px 0 0; font-size: 20px">Monitor &amp; Control Console</h1>
-      <p class="muted" style="margin: 0">
-        Masuk dengan token monitor terotorisasi. Kredensial diverifikasi via SHA-256 waktu-konstan.
-      </p>
     </div>
 
-    <label class="stack" style="gap: 6px">
-      <span class="muted" style="font-size: 12px">Monitor Token</span>
-      <input
-        class="input mono"
-        type="password"
-        bind:value={token}
-        placeholder="Masukkan monitor token..."
-        autocomplete="current-password"
-        disabled={loading}
-      />
-    </label>
+    <input
+      class="input mono"
+      type="password"
+      bind:value={token}
+      placeholder="Masukkan monitor token..."
+      aria-label="Monitor Token"
+      autocomplete="current-password"
+      disabled={loading}
+    />
 
     {#if error}
       <div class="badge badge-err" style="border-radius: 7px; padding: 8px 10px">{error}</div>
@@ -62,11 +57,6 @@
     <button class="btn btn-primary" type="submit" disabled={loading} style="justify-content: center">
       {loading ? 'Memverifikasi...' : 'Masuk Dashboard'}
     </button>
-
-    <p class="muted" style="margin: 0; font-size: 12px">
-      Buat hash token via <code class="mono">noctis-mcp-gw --hash-token "&lt;SECRET&gt;"</code> dan
-      tambahkan ke <code class="mono">monitor_tokens</code> di <code class="mono">policy.json</code>.
-    </p>
   </form>
 </div>
 
