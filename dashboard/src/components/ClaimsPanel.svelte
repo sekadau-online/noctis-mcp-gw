@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import type { ClaimRecord } from '../lib/types';
+  import Pagination from './Pagination.svelte';
 
   interface Props {
     project: string;
@@ -14,12 +15,15 @@
   let loading = $state(false);
   let loadedAtMs = $state(Date.now());
   let tickMs = $state(Date.now());
+  let page = $state(1);
+  let pageSize = $state(10);
 
   async function load() {
     loading = true;
     try {
       const res = await api.claims(project || undefined);
       claims = res.claims;
+      page = 1;
       loadedAtMs = Date.now();
       tickMs = loadedAtMs;
     } catch (err) {
@@ -80,6 +84,10 @@
       };
     }),
   );
+
+  let totalPages = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
+  let currentPage = $derived(Math.min(page, totalPages));
+  let pagedRows = $derived(rows.slice((currentPage - 1) * pageSize, currentPage * pageSize));
 </script>
 
 <div class="card stack" style="gap: 10px">
@@ -104,14 +112,14 @@
         </tr>
       </thead>
       <tbody>
-        {#if rows.length === 0}
+        {#if pagedRows.length === 0}
           <tr>
             <td colspan={isAdmin ? 6 : 5} class="muted" style="text-align: center; padding: 18px">
               Tidak ada resource yang sedang di-lock.
             </td>
           </tr>
         {:else}
-          {#each rows as { c, rem, capRem, hbAge }}
+          {#each pagedRows as { c, rem, capRem, hbAge }}
             <tr>
               <td class="mono">{c.project}</td>
               <td class="mono">
@@ -147,4 +155,16 @@
       </tbody>
     </table>
   </div>
+
+  <Pagination
+    total={rows.length}
+    page={currentPage}
+    {pageSize}
+    pageSizes={[5, 10, 20]}
+    onPageChange={(p) => (page = p)}
+    onPageSizeChange={(sz) => {
+      pageSize = sz;
+      page = 1;
+    }}
+  />
 </div>
