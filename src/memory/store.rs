@@ -2,7 +2,7 @@ use crate::helpers::text_budget::truncate_utf8;
 use crate::memory::lease_guard::{
     LeaseGuard, sqlite_now_secs, verify_lease_tx, verify_no_active_claim_tx,
 };
-use crate::memory::query::{read_stats, recall_rows, vacuum_db};
+use crate::memory::query::{purge_expired_db, read_stats, recall_rows, vacuum_db};
 use crate::memory::schema::{
     INIT_SQL, MemoryRecord, MemoryStats, UpsertMemory, migrate_schema, normalize_kind,
 };
@@ -160,6 +160,11 @@ impl MemoryStore {
         limit: usize,
     ) -> Result<Vec<MemoryRecord>, String> {
         self.with_conn(|c| recall_rows(c, project, kind, query, limit))
+    }
+
+    /// Bersihkan memori & claim yang sudah kadaluwarsa secara ringan (tanpa full VACUUM).
+    pub fn purge_expired(&self) -> Result<(usize, usize), String> {
+        self.with_conn(purge_expired_db)
     }
 
     /// Bersihkan memori & claim yang sudah kadaluwarsa lalu padatkan berkas SQLite (`VACUUM`).

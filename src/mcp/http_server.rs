@@ -8,14 +8,17 @@ use crate::mcp::server::handle_request;
 use crate::monitor::routes::handle_monitor_request;
 use crate::monitor::state::MonitorRuntime;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream};
 use url::Url;
 
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
+const SESSION_IDLE_TTL: Duration = Duration::from_secs(3_600);
+
+type SessionMap = HashMap<String, (String, Instant)>;
 
 /// Jalankan Streamable HTTP daemon (`/mcp` + `/health`) dengan Bearer auth wajib,
 /// proteksi DNS-rebinding (`Origin`), `Mcp-Session-Id`, rate-limit, & graceful shutdown.
@@ -38,6 +41,7 @@ pub async fn run_http(
         ctx.policy.auth_tokens.len()
     );
 
+    ctx.memory.spawn_auto_purge(ctx.policy.auto_purge_interval_secs);
     let browser = ctx.browser.clone();
     tokio::select! {
         res = serve_listener(listener, registry, ctx) => res?,
@@ -55,7 +59,7 @@ pub async fn serve_listener(
     registry: Arc<ToolRegistry>,
     ctx: AppContext,
 ) -> Result<(), String> {
-    let sessions: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let sessions: Arc<Mutex<SessionMap>> = Arc::new(Mutex::new(HashMap::new()));
     let (mon_rt, _) = MonitorRuntime::from_context(ctx.clone(), None, false);
     loop {
         let (stream, _) = listener
@@ -76,7 +80,7 @@ async fn handle_connection(
     mut stream: TcpStream,
     registry: &ToolRegistry,
     ctx: &AppContext,
-    sessions: &Mutex<HashSet<String>>,
+    sessions: &Mutex<SessionMap>,
     mon_rt: &MonitorRuntime,
 ) -> Result<(), String> {
     let Some(req) = read_http_request(&mut stream).await? else {
@@ -92,11 +96,7 @@ async fn handle_connection(
         }
 
     if req.method == "GET" && clean_path == "/health" {
-        let payload = json!({
-            "ok": true,
-            "gateway": env!("CARGO_PKG_NAME"),
-            "version": env!("CARGO_PKG_VERSION")
-        });
+        let payload = json!({ "ok": true, "gateway": env!("CARGO_PKG_NAME"), "version": env!("CARGO_PKG_VERSION") });
         return send_json(&mut stream, 200, "OK", &payload.to_string()).await;
     }
 
@@ -110,13 +110,7 @@ async fn handle_connection(
         return send_json(&mut stream, 404, "Not Found", r#"{"error":"endpoint tidak ditemukan"}"#).await;
     }
     if req.method != "POST" && req.method != "DELETE" {
-        return send_json(
-            &mut stream,
-            405,
-            "Method Not Allowed",
-            r#"{"error":"gunakan POST atau DELETE /mcp"}"#,
-        )
-        .await;
+        return send_json(&mut stream, 405, "Method Not Allowed", r#"{"error":"gunakan POST atau DELETE /mcp"}"#).await;
     }
 
     let caller = match authenticate_bearer(req.auth_header.as_deref(), &ctx.policy.auth_tokens) {
@@ -129,21 +123,17 @@ async fn handle_connection(
     };
 
     if let Err(retry_after) = ctx.rate_limiter.check(&caller.agent_id) {
-        ctx.audit.record(
-            "http_rate_limit",
-            &json!({"agent": caller.agent_id, "retry_after": retry_after}),
-            false,
-            0,
-            "rate limit terlampaui",
-        );
+        ctx.audit.record("http_rate_limit", &json!({"agent": caller.agent_id, "retry_after": retry_after}), false, 0, "rate limit terlampaui");
         return send_rate_limited(&mut stream, retry_after).await;
     }
 
     if req.method == "DELETE" {
-        if let Some(sid) = req.session_id.as_deref()
-            && let Ok(mut set) = sessions.lock() {
-                set.remove(sid);
+        if let Some(sid) = req.session_id.as_deref() {
+            if let Ok(mut map) = sessions.lock() {
+                map.remove(sid);
             }
+            let _ = ctx.memory.claim_release_by_session(&caller.agent_id, sid);
+        }
         return send_empty(&mut stream, 204, "No Content").await;
     }
 
@@ -156,16 +146,39 @@ async fn handle_connection(
     };
 
     let is_init = rpc.method == "initialize";
+    let caller = if !is_init && let Some(sid) = req.session_id.as_deref() {
+        let valid = sessions.lock().ok().is_some_and(|mut map| {
+            prune_stale_sessions(&mut map);
+            if let Some((owner, seen)) = map.get_mut(sid)
+                && owner == &caller.agent_id
+            {
+                *seen = Instant::now();
+                true
+            } else {
+                false
+            }
+        });
+        if !valid {
+            return send_json(&mut stream, 404, "Not Found", r#"{"error":"Mcp-Session-Id tidak valid atau sudah kadaluwarsa"}"#).await;
+        }
+        caller.with_session(Some(sid.to_string()))
+    } else {
+        caller
+    };
+
     match handle_request(rpc, registry, ctx, &caller).await {
         Some(resp) => {
             let txt = serde_json::to_string(&resp).unwrap_or_default();
             if is_init {
                 let sid = new_session_id(&caller.agent_id);
-                if let Ok(mut set) = sessions.lock() {
-                    if set.len() > 256 {
-                        set.clear();
+                if let Ok(mut map) = sessions.lock() {
+                    prune_stale_sessions(&mut map);
+                    if map.len() >= 256
+                        && let Some(oldest) = map.iter().min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone())
+                    {
+                        map.remove(&oldest);
                     }
-                    set.insert(sid.clone());
+                    map.insert(sid.clone(), (caller.agent_id.clone(), Instant::now()));
                 }
                 send_json_with_headers(&mut stream, 200, "OK", &[("Mcp-Session-Id", &sid)], &txt).await
             } else {
@@ -174,6 +187,11 @@ async fn handle_connection(
         }
         None => send_empty(&mut stream, 202, "Accepted").await,
     }
+}
+
+fn prune_stale_sessions(map: &mut SessionMap) {
+    let now = Instant::now();
+    map.retain(|_, (_, seen)| now.duration_since(*seen) <= SESSION_IDLE_TTL);
 }
 
 pub fn is_allowed_origin(origin: &str, allowed_hosts: &[String]) -> bool {

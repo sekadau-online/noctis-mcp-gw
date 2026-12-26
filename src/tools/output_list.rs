@@ -61,10 +61,23 @@ impl Tool for OutputListTool {
                     let mut files = Vec::new();
                     collect_files(&root, &root, &mut files);
                     files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
-                    ToolResult::text(
-                        serde_json::to_string_pretty(&json!({ "output_dir": root, "files": files }))
-                            .unwrap_or_default(),
-                    )
+                    let max_bytes = ctx.policy.max_text_bytes.saturating_sub(256).max(512);
+                    let (mut kept, mut used, mut omitted) = (Vec::new(), 64usize, 0usize);
+                    for f in files {
+                        let sz = serde_json::to_string(&f).map(|s| s.len() + 1).unwrap_or(0);
+                        if !kept.is_empty() && used + sz > max_bytes {
+                            omitted += 1;
+                            continue;
+                        }
+                        used += sz;
+                        kept.push(f);
+                    }
+                    let payload = if omitted > 0 {
+                        json!({ "output_dir": root, "truncated": true, "omitted": omitted, "files": kept })
+                    } else {
+                        json!({ "output_dir": root, "files": kept })
+                    };
+                    ToolResult::text(serde_json::to_string(&payload).unwrap_or_default())
                 }
                 "delete" => {
                     if let Err(e) = caller.require_write("output_list:delete") {

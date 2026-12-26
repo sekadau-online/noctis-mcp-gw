@@ -41,6 +41,7 @@ impl Tool for GwStatusTool {
                 "chromium_bin": p.chromium_bin,
                 "allowed_hosts": p.allowed_hosts,
                 "allowed_ports": p.allowed_ports,
+                "allow_all_local_ports": p.allow_all_local_ports,
                 "output_dir": p.output_dir,
                 "memory_db": p.memory_db,
                 "require_project_scope": p.require_project_scope,
@@ -55,6 +56,8 @@ impl Tool for GwStatusTool {
                     "max_actions_per_call": p.max_actions_per_call,
                     "max_memory_results": p.max_memory_results,
                     "max_memory_content_bytes": p.max_memory_content_bytes,
+                    "default_checkpoint_ttl_secs": p.default_checkpoint_ttl_secs,
+                    "auto_purge_interval_secs": p.auto_purge_interval_secs,
                     "default_claim_ttl_secs": p.default_claim_ttl_secs,
                     "max_claim_duration_secs": p.max_claim_duration_secs,
                     "require_lease_for_writes": p.require_lease_for_writes,
@@ -65,7 +68,7 @@ impl Tool for GwStatusTool {
                     "browser_idle_secs": p.browser_idle_secs
                 }
             });
-            ToolResult::text(serde_json::to_string_pretty(&info).unwrap_or_default())
+            ToolResult::text(serde_json::to_string(&info).unwrap_or_default())
         })
     }
 }

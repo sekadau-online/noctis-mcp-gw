@@ -25,6 +25,8 @@ pub struct ClaimAcquireOpts {
     pub progress_step: i64,
     pub progress_hash: String,
     pub auto_release_on_conflict: bool,
+    pub reclaim_own: bool,
+    pub holder_session: String,
 }
 
 impl ClaimAcquireOpts {
@@ -36,6 +38,8 @@ impl ClaimAcquireOpts {
             progress_step: 0,
             progress_hash: String::new(),
             auto_release_on_conflict: false,
+            reclaim_own: false,
+            holder_session: String::new(),
         }
     }
 }

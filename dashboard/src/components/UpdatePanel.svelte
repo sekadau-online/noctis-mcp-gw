@@ -202,10 +202,10 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
     gap: 10px;
-    padding: 10px 12px;
-    background: #0d1426;
-    border-radius: 8px;
-    border: 1px solid var(--border);
+    padding: 11px 13px;
+    background: rgba(6, 11, 24, 0.58);
+    border-radius: 12px;
+    border: 1px solid rgba(148, 163, 184, 0.11);
   }
   .notes {
     margin: 0;

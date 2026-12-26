@@ -99,7 +99,7 @@ impl Tool for QaViewportsTool {
             }
 
             let mut blocks = vec![ContentBlock::Text {
-                text: serde_json::to_string_pretty(&json!({ "url": url.as_str(), "viewports": reports }))
+                text: serde_json::to_string(&json!({ "url": url.as_str(), "viewports": reports }))
                     .unwrap_or_default(),
             }];
             for img in images {

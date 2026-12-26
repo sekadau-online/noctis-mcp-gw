@@ -18,9 +18,7 @@ pub enum MonitorRole {
     Admin,
 }
 
-fn default_monitor_read() -> MonitorRole {
-    MonitorRole::Read
-}
+fn default_monitor_read() -> MonitorRole { MonitorRole::Read }
 
 /// Satu entri token monitor di `policy.json` (terpisah dari `auth_tokens` MCP).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,13 +42,8 @@ pub struct MonitorCaller {
 
 impl MonitorCaller {
     pub fn require_admin(&self, action: &str) -> Result<(), String> {
-        if self.role == MonitorRole::Admin {
-            Ok(())
-        } else {
-            Err(format!(
-                "akses ditolak: akun monitor '{}' berperan read-only (tidak boleh '{}')",
-                self.agent_id, action
-            ))
+        if self.role == MonitorRole::Admin { Ok(()) } else {
+            Err(format!("akses ditolak: akun monitor '{}' berperan read-only (tidak boleh '{}')", self.agent_id, action))
         }
     }
 
@@ -76,9 +69,7 @@ pub struct TokenPolicyEntry {
     pub allowed_projects: Vec<String>,
 }
 
-fn default_write() -> AgentRole {
-    AgentRole::Write
-}
+fn default_write() -> AgentRole { AgentRole::Write }
 
 /// Identitas pemanggil aktif yang diteruskan ke setiap tool & audit log.
 #[derive(Debug, Clone)]
@@ -88,6 +79,8 @@ pub struct CallerContext {
     pub allowed_projects: Vec<String>,
     /// `true` bila berasal dari token Bearer terverifikasi (HTTP daemon); owner tidak bisa dipalsukan.
     pub authenticated: bool,
+    /// Identitas sesi aktif (`stdio:<pid>` atau HTTP `Mcp-Session-Id`) untuk auto-release & deteksi crash.
+    pub session_id: Option<String>,
 }
 
 impl CallerContext {
@@ -99,28 +92,24 @@ impl CallerContext {
             role: AgentRole::Write,
             allowed_projects: Vec::new(),
             authenticated: false,
+            session_id: Some(format!("stdio:{}", std::process::id())),
         }
     }
 
+    pub fn with_session(mut self, session_id: Option<String>) -> Self {
+        self.session_id = session_id;
+        self
+    }
+
     pub fn require_write(&self, action: &str) -> Result<(), String> {
-        if matches!(self.role, AgentRole::Write | AgentRole::Admin) {
-            Ok(())
-        } else {
-            Err(format!(
-                "akses ditolak: agen '{}' berperan read-only (tidak boleh '{}')",
-                self.agent_id, action
-            ))
+        if matches!(self.role, AgentRole::Write | AgentRole::Admin) { Ok(()) } else {
+            Err(format!("akses ditolak: agen '{}' berperan read-only (tidak boleh '{}')", self.agent_id, action))
         }
     }
 
     pub fn require_admin(&self, action: &str) -> Result<(), String> {
-        if !self.authenticated || self.role == AgentRole::Admin {
-            Ok(())
-        } else {
-            Err(format!(
-                "akses ditolak: agen '{}' bukan admin (tidak boleh '{}')",
-                self.agent_id, action
-            ))
+        if !self.authenticated || self.role == AgentRole::Admin { Ok(()) } else {
+            Err(format!("akses ditolak: agen '{}' bukan admin (tidak boleh '{}')", self.agent_id, action))
         }
     }
 
@@ -183,6 +172,7 @@ pub fn authenticate_bearer(
                 role: entry.role,
                 allowed_projects: entry.allowed_projects.clone(),
                 authenticated: true,
+                session_id: None,
             });
         }
     }

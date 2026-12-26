@@ -112,6 +112,35 @@ async fn main() {
         }
         return;
     }
+    if let Some(pos) = args.iter().position(|a| a == "--check-claims") {
+        let project = cli_project
+            .as_deref()
+            .or(ctx.policy.locked_project.as_deref())
+            .unwrap_or_else(|| fatal("--check-claims membutuhkan --project <NAME> (atau NOCTIS_PROJECT)"));
+        let agent = parse_flag_value(&args, "--agent")
+            .or_else(|| std::env::var("NOCTIS_AGENT").ok())
+            .unwrap_or_default();
+        let targets: Vec<String> = args[pos + 1..]
+            .iter()
+            .take_while(|a| !a.starts_with("--"))
+            .cloned()
+            .collect();
+        if targets.is_empty() {
+            fatal("--check-claims membutuhkan minimal 1 path/resource setelah flag");
+        }
+        match ctx.memory.check_claim_conflicts(project, &agent, &targets) {
+            Ok(conflicts) => {
+                let ok = conflicts.is_empty();
+                let out = serde_json::json!({ "ok": ok, "project": project, "conflicts": conflicts });
+                println!("{}", serde_json::to_string(&out).unwrap_or_default());
+                if !ok {
+                    std::process::exit(2);
+                }
+            }
+            Err(e) => fatal(&e),
+        }
+        return;
+    }
     if let Some(out_file) = parse_flag_value(&args, "--export") {
         match export_to_file(&ctx.memory, cli_project.as_deref(), &PathBuf::from(&out_file)) {
             Ok(n) => println!("Berhasil ekspor {n} memori ke {out_file}"),
@@ -199,7 +228,9 @@ fn print_help() {
   --quick-setup           Gabungkan dengan --dashboard 127.0.0.1:<PORT> untuk lewati kode setup 1x pakai
   --install-service       Pasang background service OS (systemd --user / LaunchAgent) untuk dashboard
   --uninstall-service     Hapus background service dashboard OS
-  --gen-signing-key       Buat pasangan kunci Ed25519 (PEM untuk GitHub Secret + public_hex untuk verifikasi update)\n  --hash-token <SECRET> Cetak SHA-256 hex untuk field auth_tokens di policy.json\n  --export <FILE>       Ekspor memori SQLite ke JSON portabel\n  --import <FILE>       Impor memori dari JSON (--mode merge|overwrite)\n  --vacuum              Bersihkan memori/claim kadaluwarsa & padatkan SQLite\n  --sync-map            Regenerasi MAP.md dari struktur src/ & registri tool\n  -h, --help            Tampilkan bantuan ini",
+  --gen-signing-key       Buat pasangan kunci Ed25519 (PEM untuk GitHub Secret + public_hex untuk verifikasi update)\n  --hash-token <SECRET> Cetak SHA-256 hex untuk field auth_tokens di policy.json\n  --export <FILE>       Ekspor memori SQLite ke JSON portabel\n  --import <FILE>       Impor memori dari JSON (--mode merge|overwrite)\n  --vacuum              Bersihkan memori/claim kadaluwarsa & padatkan SQLite
+  --check-claims <RES..> Cek konflik claim aktif agen lain (0 token; exit 2 bila konflik, ideal untuk pre-commit)
+  --sync-map            Regenerasi MAP.md dari struktur src/ & registri tool\n  -h, --help            Tampilkan bantuan ini",
         env!("CARGO_PKG_VERSION")
     );
 }

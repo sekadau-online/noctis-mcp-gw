@@ -18,9 +18,12 @@
   );
 </script>
 
-<div class="card stack" style="gap: 8px">
+<div class="card stack" style="gap: 10px">
   <div class="between">
-    <strong style="font-size: 14px">Latensi &amp; Volume per Tool</strong>
+    <div class="row" style="gap: 7px">
+      <span class="dot-accent"></span>
+      <strong style="font-size: 14px; letter-spacing: -0.01em">Latensi &amp; Volume per Tool</strong>
+    </div>
     {#if selectedTool}
       <button class="btn btn-sm btn-primary" onclick={() => onSelectTool('')}>{selectedTool} ×</button>
     {/if}
@@ -29,7 +32,7 @@
   {#if tools.length === 0}
     <div class="muted" style="padding: 20px 0; text-align: center">Belum ada panggilan tool.</div>
   {:else}
-    <div class="stack" style="gap: 6px">
+    <div class="stack" style="gap: 7px">
       {#each rows as { t, avgPct, p95Pct }}
         <button
           type="button"
@@ -53,24 +56,52 @@
 </div>
 
 <style>
+  .dot-accent {
+    width: 7px;
+    height: 7px;
+    border-radius: 99px;
+    background: #818cf8;
+    box-shadow: 0 0 8px rgba(129, 140, 248, 0.8);
+  }
   .tool-row {
     width: 100%;
     text-align: left;
-    background: rgba(8, 13, 26, 0.45);
-    border: 1px solid transparent;
-    border-radius: 8px;
-    padding: 6px 8px;
+    background: rgba(6, 11, 24, 0.56);
+    border: 1px solid rgba(148, 163, 184, 0.08);
+    border-radius: 11px;
+    padding: 8px 10px;
     cursor: pointer;
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    transition: background 0.14s, border-color 0.14s;
+    gap: 6px;
+    transition: background 0.2s, border-color 0.2s, box-shadow 0.2s;
   }
   .tool-row:hover, .tool-row.active {
-    background: rgba(56, 189, 248, 0.09);
-    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(34, 211, 238, 0.08);
+    border-color: rgba(56, 189, 248, 0.35);
+    box-shadow: 0 0 18px rgba(34, 211, 238, 0.1);
   }
-  .track { position: relative; height: 6px; border-radius: 99px; background: #080d1a; overflow: hidden; }
-  .bar-p95 { position: absolute; inset: 0 auto 0 0; background: rgba(167, 139, 250, 0.42); border-radius: 99px; transition: width 0.25s; }
-  .bar-avg { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #0284c7, #38bdf8); border-radius: 99px; transition: width 0.25s; }
+  .track {
+    position: relative;
+    height: 7px;
+    border-radius: 99px;
+    background: rgba(4, 7, 18, 0.9);
+    overflow: hidden;
+  }
+  .bar-p95 {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: linear-gradient(90deg, rgba(99, 102, 241, 0.36), rgba(167, 139, 250, 0.65));
+    border-radius: 99px;
+    transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .bar-avg {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: linear-gradient(90deg, #06b6d4, #38bdf8, #34d399);
+    background-size: 180% 100%;
+    border-radius: 99px;
+    box-shadow: 0 0 10px rgba(34, 211, 238, 0.45);
+    transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
 </style>

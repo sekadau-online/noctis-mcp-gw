@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 #[serde(default)]
 pub struct Policy {
     pub allowed_hosts: Vec<String>,
-    /// Kosong = semua port pada `allowed_hosts` diizinkan. Untuk multi-project isi port dev UI saja.
+    /// Daftar port lokal yang diizinkan (default: port dev UI `[5173, 4173, 3000, 8080]`).
     pub allowed_ports: Vec<u16>,
+    /// Opt-in eksplisit untuk mengizinkan semua port pada `allowed_hosts` (abaikan `allowed_ports`).
+    pub allow_all_local_ports: bool,
     pub output_dir: PathBuf,
     pub memory_db: PathBuf,
     pub audit_log: Option<PathBuf>,
@@ -48,13 +50,18 @@ pub struct Policy {
     pub max_actions_per_call: usize,
     pub max_memory_results: usize,
     pub max_memory_content_bytes: usize,
+    /// TTL default (detik) untuk memori `kind="checkpoint"` bila `ttl_secs` tidak diisi (0 = tanpa TTL).
+    pub default_checkpoint_ttl_secs: u64,
+    /// Interval (detik) pembersihan berkala memori & claim kadaluwarsa di daemon (0 = nonaktif).
+    pub auto_purge_interval_secs: u64,
 }
 
 impl Default for Policy {
     fn default() -> Self {
         Self {
             allowed_hosts: vec!["localhost".into(), "127.0.0.1".into()],
-            allowed_ports: Vec::new(),
+            allowed_ports: vec![5173, 4173, 3000, 8080],
+            allow_all_local_ports: false,
             output_dir: PathBuf::from("./output"),
             memory_db: PathBuf::from("./memory.db"),
             audit_log: Some(PathBuf::from("./audit.jsonl")),
@@ -86,6 +93,8 @@ impl Default for Policy {
             max_actions_per_call: 15,
             max_memory_results: 8,
             max_memory_content_bytes: 2_048,
+            default_checkpoint_ttl_secs: 604_800,
+            auto_purge_interval_secs: 600,
         }
     }
 }
@@ -189,6 +198,8 @@ impl Policy {
         self.max_actions_per_call = self.max_actions_per_call.clamp(1, 50);
         self.max_memory_results = self.max_memory_results.clamp(1, 30);
         self.max_memory_content_bytes = self.max_memory_content_bytes.clamp(256, 8_192);
+        self.default_checkpoint_ttl_secs = self.default_checkpoint_ttl_secs.min(365 * 86_400);
+        self.auto_purge_interval_secs = self.auto_purge_interval_secs.min(86_400);
         self.alert_error_threshold = self.alert_error_threshold.clamp(1, 500);
         if self.update_repo.trim().is_empty() {
             self.update_repo = "sekadau-online/noctis-mcp-gw".into();

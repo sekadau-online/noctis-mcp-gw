@@ -163,7 +163,7 @@ impl MemoryStore {
                 .prepare(
                     "SELECT project, resource, owner, purpose, acquired_at, expires_at,
                             lease_epoch, state, max_expires_at, progress_step, progress_hash,
-                            last_heartbeat_at, require_progress, drain_by, drain_reason
+                            last_heartbeat_at, require_progress, drain_by, drain_reason, holder_session
                      FROM claims
                      WHERE expires_at > ?1 AND (max_expires_at <= 0 OR max_expires_at > ?1)
                        AND (?2 IS NULL OR project = ?2)
@@ -195,6 +195,7 @@ impl MemoryStore {
                         require_progress: req_prog != 0,
                         drain_by: r.get(13)?,
                         drain_reason: r.get(14)?,
+                        holder_session: r.get(15)?,
                         server_now: now,
                     })
                 })

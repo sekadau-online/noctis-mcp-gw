@@ -38,6 +38,9 @@ pub async fn run_stdio(
             write_response(&mut stdout, &resp).await?;
         }
     }
+    if let Some(ref sid) = caller.session_id {
+        let _ = ctx.memory.claim_release_by_session(&caller.agent_id, sid);
+    }
     ctx.browser.shutdown().await;
     Ok(())
 }

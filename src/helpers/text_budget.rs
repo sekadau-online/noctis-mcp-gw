@@ -1,3 +1,4 @@
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Potong teks secara aman pada batas UTF-8 agar output tidak memboroskan token.
@@ -49,6 +50,19 @@ pub fn dedupe_lines(items: &[String], max_items: usize, max_item_len: usize) -> 
             }
         })
         .collect()
+}
+
+/// Potong nilai JSON (mis. hasil `eval_js`) secara aman tanpa merusak struktur JSON induk.
+pub fn truncate_json_value(val: Value, max_bytes: usize) -> Value {
+    let raw = serde_json::to_string(&val).unwrap_or_default();
+    if raw.len() <= max_bytes {
+        return val;
+    }
+    json!({
+        "truncated": true,
+        "original_bytes": raw.len(),
+        "preview": truncate_utf8(&raw, max_bytes.saturating_sub(64).max(128))
+    })
 }
 
 #[cfg(test)]

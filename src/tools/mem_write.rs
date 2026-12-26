@@ -86,6 +86,11 @@ impl Tool for MemWriteTool {
             let require_lease = ctx.policy.require_lease_for_writes;
             match input.action.as_str() {
                 "upsert" => {
+                    let effective_ttl = input.ttl_secs.or_else(|| {
+                        (input.kind.trim().eq_ignore_ascii_case("checkpoint")
+                            && ctx.policy.default_checkpoint_ttl_secs >= 60)
+                            .then_some(ctx.policy.default_checkpoint_ttl_secs)
+                    });
                     let rec = match ctx.memory.upsert(
                         UpsertMemory {
                             project,
@@ -95,7 +100,7 @@ impl Tool for MemWriteTool {
                             source: input.source,
                             updated_by: caller.agent_id.clone(),
                             expected_version: input.expected_version,
-                            ttl_secs: input.ttl_secs,
+                            ttl_secs: effective_ttl,
                             lease_guard,
                             require_lease,
                         },
@@ -105,7 +110,7 @@ impl Tool for MemWriteTool {
                         Err(e) => return ToolResult::error(e),
                     };
                     ToolResult::text(
-                        serde_json::to_string_pretty(&json!({ "status": "saved", "record": rec }))
+                        serde_json::to_string(&json!({ "status": "saved", "record": rec }))
                             .unwrap_or_default(),
                     )
                 }

@@ -29,15 +29,15 @@ impl MemoryStore {
                     owner: own.clone(),
                 };
                 let epoch = verify_lease_tx(c, &proj, &guard, now)?;
-                let (acquired_at, state, max_exp, cur_step, cur_hash, req_prog, cur_purp, d_by, d_reason): (
-                    i64, String, i64, i64, String, i32, String, String, String,
+                let (acquired_at, state, max_exp, cur_step, cur_hash, req_prog, cur_purp, d_by, d_reason, h_sid): (
+                    i64, String, i64, i64, String, i32, String, String, String, String,
                 ) = c
                     .query_row(
                         "SELECT acquired_at, state, max_expires_at, progress_step, progress_hash,
-                                require_progress, purpose, drain_by, drain_reason
+                                require_progress, purpose, drain_by, drain_reason, holder_session
                          FROM claims WHERE project = ?1 AND resource = ?2",
                         params![proj, res_id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)),
                     )
                     .map_err(|e| format!("gagal baca claim untuk renew: {e}"))?;
 
@@ -96,6 +96,7 @@ impl MemoryStore {
                     require_progress: req_prog != 0,
                     drain_by: d_by,
                     drain_reason: d_reason,
+                    holder_session: h_sid,
                     server_now: now,
                 })
             })();

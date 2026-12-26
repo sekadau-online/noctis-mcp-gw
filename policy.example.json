@@ -1,6 +1,7 @@
 {
   "allowed_hosts": ["localhost", "127.0.0.1"],
   "allowed_ports": [5173, 4173, 3000, 8080],
+  "allow_all_local_ports": false,
   "output_dir": "./output",
   "memory_db": "./memory.db",
   "audit_log": "./audit.jsonl",
@@ -21,6 +22,8 @@
   "max_actions_per_call": 15,
   "max_memory_results": 8,
   "max_memory_content_bytes": 2048,
+  "default_checkpoint_ttl_secs": 604800,
+  "auto_purge_interval_secs": 600,
   "auth_tokens": [
     {
       "agent_id": "agy-dev",

@@ -1,6 +1,7 @@
 use crate::browser::actions::PageSession;
 use crate::browser::input::PageAction;
 use crate::helpers::auth::CallerContext;
+use crate::helpers::text_budget::truncate_json_value;
 use crate::helpers::url_guard::validate_url;
 use crate::mcp::protocol::{ContentBlock, ToolDef, ToolResult};
 use crate::mcp::registry::{AppContext, BoxFuture, Tool};
@@ -147,7 +148,8 @@ impl Tool for QaInspectTool {
                 "diagnostics": format_diagnostics(&diag),
             });
             if let Some(ev) = eval_out {
-                summary["eval"] = ev;
+                let eval_budget = (ctx.policy.max_text_bytes / 2).max(512);
+                summary["eval"] = truncate_json_value(ev, eval_budget);
             }
             if let Some(img) = image {
                 summary["screenshot"] = json!({
@@ -159,12 +161,12 @@ impl Tool for QaInspectTool {
                 });
                 ToolResult::mixed(vec![
                     ContentBlock::Text {
-                        text: serde_json::to_string_pretty(&summary).unwrap_or_default(),
+                        text: serde_json::to_string(&summary).unwrap_or_default(),
                     },
                     ContentBlock::Image { data: img.base64_data, mime_type: img.mime_type.into() },
                 ])
             } else {
-                ToolResult::text(serde_json::to_string_pretty(&summary).unwrap_or_default())
+                ToolResult::text(serde_json::to_string(&summary).unwrap_or_default())
             }
         })
     }

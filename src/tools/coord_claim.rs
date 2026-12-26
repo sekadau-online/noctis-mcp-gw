@@ -26,6 +26,8 @@ struct CoordClaimArgs {
     #[serde(default)]
     auto_release_on_conflict: bool,
     #[serde(default)]
+    reclaim_own: bool,
+    #[serde(default)]
     release_all: bool,
     #[serde(default)]
     reason: String,
@@ -58,6 +60,7 @@ impl Tool for CoordClaimTool {
                     "progress_hash": { "type": "string", "description": "Hash progres yang berubah sebagai bukti kemajuan kerja pada heartbeat" },
                     "require_progress": { "type": "boolean", "default": false, "description": "Wajibkan progress_step naik atau progress_hash berubah di setiap renew" },
                     "auto_release_on_conflict": { "type": "boolean", "default": false, "description": "Lepas otomatis lock yang sedang dipegang agen bila konflik/deadlock terjadi" },
+                    "reclaim_own": { "type": "boolean", "default": false, "description": "Ambil alih ulang claim aktif milik owner sendiri (naikkan epoch & terbitkan lease_token baru pasca-hang/compaction)" },
                     "release_all": { "type": "boolean", "default": false, "description": "Pada action='release', lepas seluruh claim milik agen pada proyek ini" },
                     "reason": { "type": "string", "description": "Alasan preemption untuk action='drain' atau 'break' (dicatat ke audit.jsonl)" },
                     "grace_secs": { "type": "integer", "minimum": 5, "maximum": 300, "description": "Masa tenggang detik saat action='drain'" },
@@ -116,6 +119,8 @@ fn handle_acquire(input: &CoordClaimArgs, project: &str, owner: &str, ctx: &AppC
         progress_step: input.progress_step.unwrap_or(0).max(0),
         progress_hash: input.progress_hash.clone().unwrap_or_default(),
         auto_release_on_conflict: input.auto_release_on_conflict,
+        reclaim_own: input.reclaim_own,
+        holder_session: caller.session_id.clone().unwrap_or_default(),
     };
     if !input.resources.is_empty() {
         match ctx.memory.claim_acquire_many(project, &input.resources, owner, &input.purpose, opts) {
@@ -237,5 +242,5 @@ fn resolve_owner(caller: &CallerContext, requested: Option<&str>) -> String {
 }
 
 fn json_ok(val: Value) -> ToolResult {
-    ToolResult::text(serde_json::to_string_pretty(&val).unwrap_or_default())
+    ToolResult::text(serde_json::to_string(&val).unwrap_or_default())
 }
