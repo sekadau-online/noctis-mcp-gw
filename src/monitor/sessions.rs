@@ -1,24 +1,21 @@
-use crate::helpers::auth::{
-    MonitorCaller, authenticate_monitor_token, extract_bearer, sha256_hex,
-};
+use crate::helpers::auth::{MonitorCaller, authenticate_monitor_token, extract_bearer};
+use crate::helpers::entropy::random_hex_with_domain;
 use crate::mcp::http_codec::ParsedHttpRequest;
 use crate::mcp::registry::AppContext;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 pub const MONITOR_COOKIE_NAME: &str = "noctis_mon";
 const SESSION_TTL: Duration = Duration::from_secs(8 * 3600);
 const MAX_SESSIONS: usize = 128;
-static MON_SEQ: AtomicU64 = AtomicU64::new(1);
 
 struct SessionEntry {
     caller: MonitorCaller,
     expires_at: Instant,
 }
 
-/// Penyimpan sesi cookie monitor di memori dengan TTL 8 jam & rotasi otomatis.
+/// Penyimpan sesi cookie monitor di memori dengan TTL 8 jam & eviksi sesi tertua (bukan clear all).
 #[derive(Clone, Default)]
 pub struct MonitorSessionStore {
     inner: Arc<Mutex<HashMap<String, SessionEntry>>>,
@@ -30,16 +27,28 @@ impl MonitorSessionStore {
     }
 
     pub fn create(&self, caller: MonitorCaller) -> String {
-        let sid = generate_session_id(&caller.agent_id);
+        let sid = generate_session_id();
         let now = Instant::now();
         if let Ok(mut map) = self.inner.lock() {
             map.retain(|_, v| v.expires_at > now);
-            if map.len() >= MAX_SESSIONS {
-                map.clear();
+            while map.len() >= MAX_SESSIONS {
+                let oldest = map
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.expires_at)
+                    .map(|(k, _)| k.clone());
+                match oldest {
+                    Some(k) => {
+                        map.remove(&k);
+                    }
+                    None => break,
+                }
             }
             map.insert(
                 sid.clone(),
-                SessionEntry { caller, expires_at: now + SESSION_TTL },
+                SessionEntry {
+                    caller,
+                    expires_at: now + SESSION_TTL,
+                },
             );
         }
         sid
@@ -69,8 +78,16 @@ pub fn has_forbidden_query_token(path: &str) -> bool {
         return false;
     };
     qs.split('&').any(|pair| {
-        let key = pair.split('=').next().unwrap_or("").trim().to_ascii_lowercase();
-        matches!(key.as_str(), "token" | "access_token" | "api_key" | "bearer" | "auth")
+        let key = pair
+            .split('=')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        matches!(
+            key.as_str(),
+            "token" | "access_token" | "api_key" | "bearer" | "auth"
+        )
     })
 }
 
@@ -96,7 +113,10 @@ pub fn resolve_monitor_caller(
     sessions: &MonitorSessionStore,
 ) -> Result<MonitorCaller, (u16, String)> {
     if ctx.policy.monitor_tokens.is_empty() {
-        return Err((503, "monitor nonaktif (fail-closed): monitor_tokens kosong".into()));
+        return Err((
+            503,
+            "monitor nonaktif (fail-closed): monitor_tokens kosong".into(),
+        ));
     }
     if has_forbidden_query_token(&req.path) {
         return Err((
@@ -136,20 +156,29 @@ pub fn is_https_forwarded(req: &ParsedHttpRequest) -> bool {
         .unwrap_or(false)
 }
 
-fn generate_session_id(agent_id: &str) -> String {
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let seq = MON_SEQ.fetch_add(1, Ordering::Relaxed);
-    let mut entropy = [0u8; 32];
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            let _ = f.read_exact(&mut entropy);
+fn generate_session_id() -> String {
+    random_hex_with_domain(32, "mon-session")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::helpers::auth::MonitorRole;
+
+    #[test]
+    fn evicts_only_oldest_session_instead_of_clearing_all() {
+        let store = MonitorSessionStore::new();
+        let make_caller = |id: usize| MonitorCaller {
+            agent_id: format!("user-{id}"),
+            role: MonitorRole::Admin,
+            allowed_projects: vec!["*".into()],
+        };
+        let first = store.create(make_caller(0));
+        let mut last = String::new();
+        for i in 1..=MAX_SESSIONS {
+            last = store.create(make_caller(i));
         }
+        assert!(store.get(&first).is_none(), "sesi tertua harus tereviksi");
+        assert!(store.get(&last).is_some(), "sesi terbaru wajib tetap aktif");
     }
-    let hex_ent: String = entropy.iter().map(|b| format!("{b:02x}")).collect();
-    sha256_hex(&format!("mon:{agent_id}:{ts}:{seq}:{}:{hex_ent}", std::process::id()))
 }

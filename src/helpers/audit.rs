@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize)]
@@ -23,16 +24,21 @@ struct AuditEntry<'a> {
     args: Value,
 }
 
-/// Audit logger JSONL ringan dengan redaksi otomatis field sensitif & auto-rotate berbasis ukuran.
+/// Audit logger JSONL ringan dengan redaksi otomatis field sensitif & rotasi tersinkronisasi mutex.
 #[derive(Clone, Debug)]
 pub struct AuditLogger {
     path: Option<PathBuf>,
     max_bytes: u64,
+    write_lock: Arc<Mutex<()>>,
 }
 
 impl AuditLogger {
     pub fn new(path: Option<PathBuf>, max_bytes: u64) -> Self {
-        Self { path, max_bytes: max_bytes.max(1024) }
+        Self {
+            path,
+            max_bytes: max_bytes.max(1024),
+            write_lock: Arc::new(Mutex::new(())),
+        }
     }
 
     pub fn path(&self) -> Option<&PathBuf> {
@@ -70,17 +76,9 @@ impl AuditLogger {
         truncated: Option<bool>,
         summary: &str,
     ) {
-        let Some(ref path) = self.path else { return };
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-        if let Ok(meta) = std::fs::metadata(path)
-            && meta.len() >= self.max_bytes {
-                let mut rotated = path.as_os_str().to_os_string();
-                rotated.push(".1");
-                let _ = std::fs::rename(path, PathBuf::from(rotated));
-            }
+        let Some(ref path) = self.path else {
+            return;
+        };
         let ts_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -97,10 +95,26 @@ impl AuditLogger {
             summary,
             args: redact_value(args),
         };
-        if let Ok(line) = serde_json::to_string(&entry)
-            && let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-                let _ = writeln!(f, "{line}");
-            }
+        let Ok(line) = serde_json::to_string(&entry) else {
+            return;
+        };
+
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(meta) = std::fs::metadata(path)
+            && meta.len() >= self.max_bytes
+        {
+            let mut rotated = path.as_os_str().to_os_string();
+            rotated.push(".1");
+            let _ = std::fs::rename(path, PathBuf::from(rotated));
+        }
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{line}");
+        }
     }
 }
 

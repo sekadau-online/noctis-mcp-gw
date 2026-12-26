@@ -1,3 +1,4 @@
+use crate::helpers::entropy::fill_random_bytes;
 use base64::Engine;
 use ed25519_dalek::SigningKey;
 
@@ -12,10 +13,10 @@ pub struct GeneratedSigningKey {
     pub public_hex: String,
 }
 
-/// Buat pasangan kunci Ed25519 siap pakai untuk GitHub Secret `NOCTIS_UPDATE_SIGNING_KEY` & `update_public_key_hex`.
+/// Buat pasangan kunci Ed25519 menggunakan OS CSPRNG (`getrandom`) lintas platform.
 pub fn generate_ed25519_keypair() -> Result<GeneratedSigningKey, String> {
     let mut seed = [0u8; 32];
-    fill_entropy(&mut seed)?;
+    fill_random_bytes(&mut seed)?;
     Ok(format_keypair(&seed))
 }
 
@@ -28,28 +29,13 @@ pub fn format_keypair(seed: &[u8; 32]) -> GeneratedSigningKey {
     der.extend_from_slice(&ED25519_PKCS8_PREFIX);
     der.extend_from_slice(seed);
     let b64 = base64::engine::general_purpose::STANDARD.encode(der);
-    let private_pem = format!("-----BEGIN PRIVATE KEY-----\n{b64}\n-----END PRIVATE KEY-----\n");
+    let private_pem = format!(
+        "-----BEGIN PRIVATE KEY-----\n{b64}\n-----END PRIVATE KEY-----\n"
+    );
 
-    GeneratedSigningKey { private_pem, public_hex }
-}
-
-fn fill_entropy(buf: &mut [u8; 32]) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        let mut f = std::fs::File::open("/dev/urandom")
-            .map_err(|e| format!("gagal membaca /dev/urandom: {e}"))?;
-        f.read_exact(buf).map_err(|e| format!("gagal ambil entropi acak: {e}"))?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        use sha2::{Digest, Sha256};
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let d = Sha256::digest(format!("noctis-key:{ts}:{}", std::process::id()).as_bytes());
-        buf.copy_from_slice(&d[..32]);
-        Ok(())
+    GeneratedSigningKey {
+        private_pem,
+        public_hex,
     }
 }
 
@@ -67,7 +53,9 @@ mod tests {
 
         let seed = [42u8; 32];
         let det = format_keypair(&seed);
-        let sig = SigningKey::from_bytes(&seed).sign(b"SHA256SUMS").to_bytes();
+        let sig = SigningKey::from_bytes(&seed)
+            .sign(b"SHA256SUMS")
+            .to_bytes();
         assert!(verify_ed25519_signature(&det.public_hex, b"SHA256SUMS", &sig).is_ok());
     }
 }

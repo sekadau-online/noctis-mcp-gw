@@ -1,0 +1,158 @@
+use crate::helpers::auth::CallerContext;
+use crate::helpers::path_guard::validate_project_id;
+use crate::policy::Policy;
+use std::path::{Path, PathBuf};
+
+impl Policy {
+    /// Muat policy JSON; path relatif di-resolve terhadap direktori `policy.json` (bukan `cwd`).
+    pub fn load(path: Option<&Path>) -> Result<Self, String> {
+        let mut p = match path {
+            Some(fp) => {
+                let raw = std::fs::read_to_string(fp)
+                    .map_err(|e| format!("gagal membaca policy {}: {e}", fp.display()))?;
+                let mut loaded = serde_json::from_str::<Self>(&raw)
+                    .map_err(|e| format!("format policy {} tidak valid: {e}", fp.display()))?;
+                let base_dir = fp
+                    .parent()
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from("."));
+                loaded.resolve_relative_paths(&base_dir);
+                loaded
+            }
+            None => Self::default(),
+        };
+        p.sanitize()?;
+        Ok(p)
+    }
+
+    pub fn lock_project(&mut self, proj: &str) -> Result<(), String> {
+        self.locked_project = Some(validate_project_id(proj)?);
+        Ok(())
+    }
+
+    /// Resolusi namespace `project` sekaligus cek izin proyek milik `caller`.
+    pub fn resolve_project(
+        &self,
+        requested: Option<&str>,
+        caller: &CallerContext,
+    ) -> Result<Option<String>, String> {
+        let req = requested.map(str::trim).filter(|s| !s.is_empty());
+        let resolved = if let Some(ref locked) = self.locked_project {
+            if let Some(r) = req
+                && r != locked
+            {
+                return Err(format!(
+                    "akses lintas proyek ditolak: sesi terkunci pada project '{locked}', bukan '{r}'"
+                ));
+            }
+            Some(locked.clone())
+        } else {
+            match req {
+                Some("*")
+                    if !self.require_project_scope && caller.allowed_projects.is_empty() =>
+                {
+                    None
+                }
+                Some("*") => {
+                    return Err("wildcard '*' ditolak saat isolasi proyek aktif".into());
+                }
+                Some(r) => Some(validate_project_id(r)?),
+                None if self.require_project_scope => {
+                    return Err(
+                        "field 'project' wajib diisi (isolasi multi-project aktif)".into(),
+                    );
+                }
+                None => None,
+            }
+        };
+        if let Some(ref p) = resolved {
+            caller.check_project_allowed(p)?;
+        }
+        Ok(resolved)
+    }
+
+    fn resolve_relative_paths(&mut self, base_dir: &Path) {
+        if self.output_dir.is_relative() {
+            self.output_dir = base_dir.join(&self.output_dir);
+        }
+        if self.memory_db.is_relative() {
+            self.memory_db = base_dir.join(&self.memory_db);
+        }
+        if let Some(ref log) = self.audit_log
+            && log.is_relative()
+        {
+            self.audit_log = Some(base_dir.join(log));
+        }
+    }
+
+    fn sanitize(&mut self) -> Result<(), String> {
+        if self.allowed_hosts.is_empty() {
+            self.allowed_hosts = vec!["localhost".into(), "127.0.0.1".into()];
+        }
+        self.allowed_hosts = self
+            .allowed_hosts
+            .iter()
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            .collect();
+        if let Some(ref lp) = self.locked_project {
+            self.locked_project = Some(validate_project_id(lp)?);
+        }
+        self.default_claim_ttl_secs = self.default_claim_ttl_secs.clamp(15, 3_600);
+        self.max_claim_duration_secs = self.max_claim_duration_secs.clamp(60, 14_400);
+        self.max_concurrent_pages = self.max_concurrent_pages.clamp(1, 8);
+        self.http_rpm_per_agent = self.http_rpm_per_agent.clamp(5, 6_000);
+        self.max_audit_bytes = self.max_audit_bytes.clamp(65_536, 100 * 1024 * 1024);
+        self.max_text_bytes = self.max_text_bytes.clamp(512, 65_536);
+        self.max_image_width = self.max_image_width.clamp(320, 2_048);
+        self.jpeg_quality = self.jpeg_quality.clamp(40, 95);
+        self.action_timeout_ms = self.action_timeout_ms.clamp(1_000, 60_000);
+        self.browser_idle_secs = self.browser_idle_secs.clamp(15, 3_600);
+        self.max_actions_per_call = self.max_actions_per_call.clamp(1, 50);
+        self.max_memory_results = self.max_memory_results.clamp(1, 30);
+        self.max_memory_content_bytes = self.max_memory_content_bytes.clamp(256, 8_192);
+        self.default_checkpoint_ttl_secs = self.default_checkpoint_ttl_secs.min(365 * 86_400);
+        self.auto_purge_interval_secs = self.auto_purge_interval_secs.min(86_400);
+        self.alert_error_threshold = self.alert_error_threshold.clamp(1, 500);
+        if self.update_repo.trim().is_empty() {
+            self.update_repo = "sekadau-online/noctis-mcp-gw".into();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_relative_paths_and_enforces_project_scope() {
+        let dir = std::env::temp_dir().join(format!("noctis_pol_dir_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let fp = dir.join("policy.json");
+        std::fs::write(
+            &fp,
+            r#"{"output_dir":"./out","memory_db":"./mem.db","audit_log":"./a.jsonl"}"#,
+        )
+        .unwrap();
+
+        let p = Policy::load(Some(&fp)).unwrap();
+        let caller = CallerContext::local_stdio("agent-a");
+        assert_eq!(p.output_dir, dir.join("./out"));
+        assert!(p.resolve_project(None, &caller).is_err());
+        assert_eq!(
+            p.resolve_project(Some("proj-a"), &caller).unwrap(),
+            Some("proj-a".into())
+        );
+
+        let mut locked = p.clone();
+        locked.lock_project("proj-a").unwrap();
+        assert_eq!(
+            locked.resolve_project(None, &caller).unwrap(),
+            Some("proj-a".into())
+        );
+        assert!(locked.resolve_project(Some("proj-b"), &caller).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

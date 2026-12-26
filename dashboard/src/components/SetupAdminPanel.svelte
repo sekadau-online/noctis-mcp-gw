@@ -148,7 +148,10 @@
 
   async function addMonitor(e: SubmitEvent) {
     e.preventDefault();
-    if (!newId.trim() || newToken.trim().length < 8) return;
+    if (!newId.trim() || newToken.trim().length < 16) {
+      onNotify('Token monitor minimal 16 karakter.');
+      return;
+    }
     busy = true;
     try {
       const projs = newProjects.split(',').map((s) => s.trim()).filter(Boolean);
@@ -181,7 +184,10 @@
 
   async function addMcp(e: SubmitEvent) {
     e.preventDefault();
-    if (!mcpId.trim() || mcpToken.trim().length < 8) return;
+    if (!mcpId.trim() || mcpToken.trim().length < 16) {
+      onNotify('Token MCP minimal 16 karakter.');
+      return;
+    }
     busy = true;
     try {
       const projs = mcpProjects.split(',').map((s) => s.trim()).filter(Boolean);

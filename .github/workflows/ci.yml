@@ -72,9 +72,9 @@ jobs:
         if: steps.changes.outputs.docs_only != 'true'
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Test (unit + anti-godfile + MAP.md sync + HTTP auth + SSE/cache)
+      - name: Test (unit + semua integration test non-Chromium)
         if: steps.changes.outputs.docs_only != 'true'
-        run: cargo test --lib --test architecture_guard --test http_auth_and_claims --test monitor_auth_and_api --test monitor_setup_wizard --test monitor_sse_and_cache
+        run: cargo test --lib --tests -- --skip live_qa_inspect_and_doc_render_with_chromium
 
   chromium-qa:
     name: Live Chromium CDP & PDF QA

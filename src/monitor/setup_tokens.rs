@@ -7,6 +7,9 @@ use crate::policy::Policy;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+/// Panjang minimum token monitor/MCP agar aman disimpan sebagai hash SHA-256.
+pub const MIN_TOKEN_LEN: usize = 16;
+
 #[derive(Debug, Deserialize)]
 pub struct AdminAddTokenReq {
     pub agent_id: String,
@@ -55,8 +58,8 @@ pub fn admin_add_token(
     if aid.is_empty() {
         return Err("agent_id wajib diisi".into());
     }
-    if req.token.trim().len() < 8 {
-        return Err("token minimal 8 karakter".into());
+    if req.token.trim().len() < MIN_TOKEN_LEN {
+        return Err(format!("token minimal {MIN_TOKEN_LEN} karakter"));
     }
     let policy_path = resolved_policy_path(rt);
     let mut pol = Policy::load(Some(&policy_path))
@@ -129,8 +132,8 @@ pub fn admin_add_mcp_token(
     if aid.is_empty() {
         return Err("agent_id MCP wajib diisi".into());
     }
-    if req.token.trim().len() < 8 {
-        return Err("token MCP minimal 8 karakter".into());
+    if req.token.trim().len() < MIN_TOKEN_LEN {
+        return Err(format!("token MCP minimal {MIN_TOKEN_LEN} karakter"));
     }
     let policy_path = resolved_policy_path(rt);
     let mut pol = Policy::load(Some(&policy_path))

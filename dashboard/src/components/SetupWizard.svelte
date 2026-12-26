@@ -41,8 +41,8 @@
       error = 'Masukkan Kode Setup 1x pakai dari terminal.';
       return;
     }
-    if (adminToken.trim().length < 8) {
-      error = 'Token admin minimal 8 karakter.';
+    if (adminToken.trim().length < 16) {
+      error = 'Token admin minimal 16 karakter (disarankan klik Generate Acak 256-bit).';
       return;
     }
     submitting = true;

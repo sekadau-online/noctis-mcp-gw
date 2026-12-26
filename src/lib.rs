@@ -1,5 +1,6 @@
 pub mod browser;
 pub mod cli;
+pub mod cli_init;
 pub mod helpers;
 pub mod map_sync;
 pub mod mcp;

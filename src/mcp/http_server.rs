@@ -1,4 +1,5 @@
-use crate::helpers::auth::{authenticate_bearer, sha256_hex};
+use crate::helpers::auth::authenticate_bearer;
+use crate::helpers::entropy::random_hex_with_domain;
 use crate::mcp::http_codec::{
     read_http_request, send_empty, send_json, send_json_with_headers, send_rate_limited,
 };
@@ -9,13 +10,11 @@ use crate::monitor::routes::handle_monitor_request;
 use crate::monitor::state::MonitorRuntime;
 use serde_json::json;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
 use url::Url;
 
-static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 const SESSION_IDLE_TTL: Duration = Duration::from_secs(3_600);
 
 type SessionMap = HashMap<String, (String, Instant)>;
@@ -170,7 +169,7 @@ async fn handle_connection(
         Some(resp) => {
             let txt = serde_json::to_string(&resp).unwrap_or_default();
             if is_init {
-                let sid = new_session_id(&caller.agent_id);
+                let sid = new_session_id();
                 if let Ok(mut map) = sessions.lock() {
                     prune_stale_sessions(&mut map);
                     if map.len() >= 256
@@ -202,14 +201,8 @@ pub fn is_allowed_origin(origin: &str, allowed_hosts: &[String]) -> bool {
         .any(|h| h == &host || (h == "localhost" && host == "[::1]"))
 }
 
-fn new_session_id(agent_id: &str) -> String {
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let seq = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
-    let hash = sha256_hex(&format!("{agent_id}:{ts}:{seq}:{}", std::process::id()));
-    hash[..32].to_string()
+fn new_session_id() -> String {
+    random_hex_with_domain(16, "mcp-session")
 }
 
 async fn shutdown_signal() {
