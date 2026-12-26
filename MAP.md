@@ -52,12 +52,12 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/memory/claim_renew.rs` | 149 | `claim_renew` |
 | `src/memory/claims.rs` | 239 | `claim_acquire`, `claim_acquire_opts`, `claim_acquire_many` |
 | `src/memory/lease_guard.rs` | 246 | `LeaseGuard`, `ClaimAcquireOpts`, `with_defaults`, `ClaimRenewOpts`, `BreakLeaseResult`, `sqlite_now_secs`, `mint_lease_token`, `parse_lease_token_epoch`, `current_epoch_tx`, `bump_epoch_tx`, `purge_expired_claims_tx`, `verify_lease_tx`, `verify_no_active_claim_tx`, `suggested_backoff_ms`, `verify_lease`, `verify_unclaimed_or_fenced` |
-| `src/memory/lint.rs` | 211 | `MAX_KEY_LEN`, `MAX_SOURCE_BYTES`, `STALE_CHECKPOINT_DAYS`, `STALE_PERMANENT_DAYS`, `LintViolation`, `LintStats`, `LintReport`, `validate_memory_key`, `validate_memory_source`, `validate_memory_content`, `is_record_stale`, `lint_memories` |
+| `src/memory/lint.rs` | 245 | `MAX_KEY_LEN`, `MAX_SOURCE_BYTES`, `STALE_CHECKPOINT_DAYS`, `STALE_PERMANENT_DAYS`, `LintViolation`, `LintStats`, `LintReport`, `validate_memory_key`, `detect_secret_pattern`, `validate_memory_source`, `validate_memory_content`, `is_record_stale`, `lint_memories` |
 | `src/memory/mod.rs` | 12 | — |
 | `src/memory/portability.rs` | 173 | `ImportMode`, `ImportReport`, `export_bundle_json`, `export_to_file`, `import_bundle_json` |
 | `src/memory/query.rs` | 247 | `tokenize_fts`, `build_fts_queries`, `recall_rows`, `recall_by_keys`, `read_stats`, `purge_expired_db`, `vacuum_db`, `row_to_record` |
-| `src/memory/schema.rs` | 247 | `VALID_KINDS`, `normalize_kind`, `MemoryRecord`, `UpsertMemory`, `ClaimRecord`, `ProjectSummary`, `MemoryStats`, `ExportBundle`, `INIT_SQL`, `migrate_schema` |
-| `src/memory/store.rs` | 219 | `MemoryStore`, `new`, `upsert_detailed`, `upsert`, `archive`, `archive_fenced`, `recall`, `recall_by_keys`, `purge_expired`, `vacuum`, `stats_if_exists` |
+| `src/memory/schema.rs` | 247 | `SCHEMA_VERSION`, `VALID_KINDS`, `normalize_kind`, `MemoryRecord`, `UpsertMemory`, `ClaimRecord`, `ProjectSummary`, `MemoryStats`, `ExportBundle`, `INIT_SQL`, `check_schema_version`, `migrate_schema` |
+| `src/memory/store.rs` | 221 | `MemoryStore`, `new`, `upsert_detailed`, `upsert`, `archive`, `archive_fenced`, `recall`, `recall_by_keys`, `purge_expired`, `vacuum`, `stats_if_exists` |
 | `src/monitor/admin_routes.rs` | 105 | `handle_admin_system_route` |
 | `src/monitor/alerts.rs` | 148 | `AlertConfigReq`, `is_allowed_webhook_url`, `notify_alert_async`, `send_webhook_now`, `admin_save_alert_config`, `admin_test_alert` |
 | `src/monitor/assets.rs` | 30 | `MONITOR_CSP`, `SECURITY_HEADERS`, `serve_dashboard_asset` |

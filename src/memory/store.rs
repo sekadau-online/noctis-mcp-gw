@@ -4,7 +4,8 @@ use crate::memory::lease_guard::{LeaseGuard, sqlite_now_secs};
 use crate::memory::lint::{validate_memory_content, validate_memory_key, validate_memory_source};
 use crate::memory::query::{purge_expired_db, read_stats, recall_by_keys, recall_rows, vacuum_db};
 use crate::memory::schema::{
-    INIT_SQL, MemoryRecord, MemoryStats, UpsertMemory, migrate_schema, normalize_kind,
+    INIT_SQL, MemoryRecord, MemoryStats, UpsertMemory, check_schema_version, migrate_schema,
+    normalize_kind,
 };
 use rusqlite::{Connection, params};
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ impl MemoryStore {
             }
             let c = Connection::open(&self.db_path)
                 .map_err(|e| format!("gagal buka memory_db {}: {e}", self.db_path.display()))?;
+            check_schema_version(&c)?;
             c.execute_batch(INIT_SQL)
                 .map_err(|e| format!("gagal inisialisasi skema SQLite FTS5: {e}"))?;
             migrate_schema(&c)?;

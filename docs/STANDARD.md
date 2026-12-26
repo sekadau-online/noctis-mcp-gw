@@ -38,11 +38,14 @@ Untuk mencegah *lost update* dan dua kebenaran (baik lintas agen maupun antar se
 
 1. **Hierarki kebenaran:**
    `Repo (git/kode aktual)` **>** `Entri noctis-mcp-gw terbaru (verifikasi updated_at, updated_by, stale)` **>** `Memori internal agen (khusus invariant)`.
-2. **Larangan mutlak disimpan di memori:**
-   - Secret, token, password, atau kredensial apa pun.
+2. **Larangan mutlak disimpan di memori (ditegakkan oleh secret-guard di `mem_write` & `--lint-memory`):**
+   - Secret, token, password, PEM private key, atau kredensial apa pun (pola seperti `ghp_`, `github_pat_`, `sk-proj-`, `sk-ant-`, `AKIA...`, `xoxb-`, `Authorization: Bearer <token>`, `BEGIN ... PRIVATE KEY` ditolak otomatis).
    - Kode sumber mentah atau dump log panjang.
    - Preferensi pribadi user lintas-proyek (milik konfigurasi/profil user, bukan memori proyek).
    - Progres sementara tanpa TTL atau progres yang sudah kadaluwarsa.
+
+3. **Versi skema DB (`PRAGMA user_version`):**
+   - SQLite menyimpan versi skema (`SCHEMA_VERSION = 2`). Binary yang lebih lama otomatis menolak membuka DB dengan `user_version` lebih baru agar tidak terjadi kerusakan diam-diam saat rollback/deploy VPS.
 
 ---
 

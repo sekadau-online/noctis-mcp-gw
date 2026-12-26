@@ -2,6 +2,9 @@ use crate::memory::lease_guard::LeaseGuard;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+/// Versi skema SQLite saat ini (`PRAGMA user_version`); mencegah binary lama merusak DB versi lebih baru.
+pub const SCHEMA_VERSION: u32 = 2;
+
 /// Jenis memori terstruktur untuk memisahkan keputusan, fakta, bugfix, checkpoint, & preferensi.
 pub const VALID_KINDS: &[&str] = &["decision", "fact", "bugfix", "checkpoint", "preference"];
 
@@ -159,36 +162,38 @@ CREATE TABLE IF NOT EXISTS claim_epochs (
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
-    project,
-    key,
-    kind,
-    content,
-    source,
-    content='memories',
-    content_rowid='id',
-    tokenize='unicode61'
+    project, key, kind, content, source,
+    content='memories', content_rowid='id', tokenize='unicode61'
 );
 
 CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-    INSERT INTO memories_fts(rowid, project, key, kind, content, source)
-    VALUES (new.id, new.project, new.key, new.kind, new.content, new.source);
+    INSERT INTO memories_fts(rowid, project, key, kind, content, source) VALUES (new.id, new.project, new.key, new.kind, new.content, new.source);
 END;
-
 CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-    INSERT INTO memories_fts(memories_fts, rowid, project, key, kind, content, source)
-    VALUES ('delete', old.id, old.project, old.key, old.kind, old.content, old.source);
+    INSERT INTO memories_fts(memories_fts, rowid, project, key, kind, content, source) VALUES ('delete', old.id, old.project, old.key, old.kind, old.content, old.source);
 END;
-
 CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
-    INSERT INTO memories_fts(memories_fts, rowid, project, key, kind, content, source)
-    VALUES ('delete', old.id, old.project, old.key, old.kind, old.content, old.source);
-    INSERT INTO memories_fts(rowid, project, key, kind, content, source)
-    VALUES (new.id, new.project, new.key, new.kind, new.content, new.source);
+    INSERT INTO memories_fts(memories_fts, rowid, project, key, kind, content, source) VALUES ('delete', old.id, old.project, old.key, old.kind, old.content, old.source);
+    INSERT INTO memories_fts(rowid, project, key, kind, content, source) VALUES (new.id, new.project, new.key, new.kind, new.content, new.source);
 END;
 "#;
 
-/// Migrasi idempoten untuk DB lama (kolom `memories`, fencing `claims`, & tabel `claim_epochs`).
+/// Periksa `PRAGMA user_version` agar binary lama langsung menolak DB versi skema lebih baru.
+pub fn check_schema_version(c: &Connection) -> Result<u32, String> {
+    let ver: u32 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|e| format!("gagal baca PRAGMA user_version: {e}"))?;
+    if ver > SCHEMA_VERSION {
+        return Err(format!(
+            "skema memory_db versi v{ver} lebih baru dari binary ini (maks v{SCHEMA_VERSION}); upgrade noctis-mcp-gw sebelum membuka DB ini"
+        ));
+    }
+    Ok(ver)
+}
+
+/// Migrasi idempoten untuk DB lama + pembaruan `PRAGMA user_version`.
 pub fn migrate_schema(c: &Connection) -> Result<(), String> {
+    let ver = check_schema_version(c)?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS claim_epochs (
             project TEXT NOT NULL, resource TEXT NOT NULL, last_epoch INTEGER NOT NULL DEFAULT 0,
@@ -196,7 +201,6 @@ pub fn migrate_schema(c: &Connection) -> Result<(), String> {
          );",
     )
     .map_err(|e| format!("gagal migrasi tabel claim_epochs: {e}"))?;
-
     for (col, ddl) in [
         ("version", "INTEGER NOT NULL DEFAULT 1"),
         ("updated_by", "TEXT NOT NULL DEFAULT ''"),
@@ -219,26 +223,22 @@ pub fn migrate_schema(c: &Connection) -> Result<(), String> {
     ] {
         ensure_column(c, "claims", col, ddl)?;
     }
-    let _ = c.execute(
-        "UPDATE claims SET max_expires_at = expires_at WHERE max_expires_at <= 0",
-        [],
+    let _ = c.execute_batch(
+        "UPDATE claims SET max_expires_at = expires_at WHERE max_expires_at <= 0;
+         UPDATE claims SET last_heartbeat_at = acquired_at WHERE last_heartbeat_at <= 0;",
     );
-    let _ = c.execute(
-        "UPDATE claims SET last_heartbeat_at = acquired_at WHERE last_heartbeat_at <= 0",
-        [],
-    );
+    if ver < SCHEMA_VERSION {
+        c.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
+            .map_err(|e| format!("gagal set PRAGMA user_version: {e}"))?;
+    }
     Ok(())
 }
 
 fn ensure_column(c: &Connection, table: &str, col: &str, ddl: &str) -> Result<(), String> {
-    let mut stmt = c
-        .prepare(&format!("PRAGMA table_info({table})"))
+    let mut stmt = c.prepare(&format!("PRAGMA table_info({table})"))
         .map_err(|e| format!("gagal cek kolom {table}: {e}"))?;
-    let exists = stmt
-        .query_map([], |r| r.get::<_, String>(1))
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .any(|k| k == col);
+    let exists = stmt.query_map([], |r| r.get::<_, String>(1))
+        .map_err(|e| e.to_string())?.flatten().any(|k| k == col);
     if !exists {
         c.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {ddl}"), [])
             .map_err(|e| format!("gagal migrasi kolom {table}.{col}: {e}"))?;

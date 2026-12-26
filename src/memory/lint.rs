@@ -32,6 +32,7 @@ pub struct LintStats {
     pub invalid_key: usize,
     pub invalid_kind: usize,
     pub checkpoint_no_ttl: usize,
+    pub secret_detected: usize,
     pub max_content_bytes: usize,
     pub max_key_len: usize,
 }
@@ -67,30 +68,59 @@ pub fn validate_memory_key(raw: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
+/// Deteksi pola secret/kredensial berisiko tinggi agar tidak pernah masuk ke DB memori.
+pub fn detect_secret_pattern(text: &str) -> Option<&'static str> {
+    if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY-----") {
+        return Some("PEM private key");
+    }
+    const PREFIXES: &[(&str, &str)] = &[
+        ("ghp_", "GitHub PAT"), ("gho_", "GitHub OAuth token"), ("ghu_", "GitHub user token"),
+        ("github_pat_", "GitHub fine-grained PAT"), ("sk-proj-", "OpenAI API key"),
+        ("sk-live-", "Live secret API key"), ("sk-ant-", "Anthropic API key"),
+        ("xoxb-", "Slack bot token"), ("xoxp-", "Slack user token"),
+    ];
+    if let Some((_, label)) = PREFIXES.iter().find(|(p, _)| text.contains(p)) {
+        return Some(label);
+    }
+    if text.as_bytes().windows(20).any(|w| {
+        w.starts_with(b"AKIA") && w[4..].iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    }) {
+        return Some("AWS access key");
+    }
+    let lower = text.to_ascii_lowercase();
+    if let Some(pos) = lower.find("authorization: bearer ") {
+        let tok = text[pos + 22..].split_whitespace().next().unwrap_or("");
+        if tok.len() >= 16 && !tok.starts_with('<') && !tok.contains("GANTI_") && !tok.contains("...") {
+            return Some("Bearer authorization token");
+        }
+    }
+    None
+}
+
 /// Validasi `source` memori v1.0: wajib non-kosong (path/commit/test/URL), dipotong rapi pada 240 byte.
 pub fn validate_memory_source(raw: &str) -> Result<String, String> {
     let s = raw.trim();
     if s.is_empty() {
-        return Err(
-            "source memori wajib diisi (standar v1.0: sertakan path file, commit, hasil test, atau URL verifikasi)"
-                .into(),
-        );
+        return Err("source memori wajib diisi (standar v1.0: sertakan path file, commit, hasil test, atau URL verifikasi)".into());
+    }
+    if let Some(kind) = detect_secret_pattern(s) {
+        return Err(format!("source memori ditolak: terdeteksi pola secret ({kind})"));
     }
     Ok(truncate_utf8(s, MAX_SOURCE_BYTES))
 }
 
-/// Validasi `content` memori v1.0: non-kosong dan ditolak bila melebihi `max_bytes` (tanpa silent truncate).
+/// Validasi `content` memori v1.0: non-kosong, bebas pola secret, dan ditolak bila melebihi `max_bytes`.
 pub fn validate_memory_content(raw: &str, max_bytes: usize) -> Result<String, String> {
     let s = raw.trim();
-    if s.is_empty() {
-        return Err("content memori tidak boleh kosong".into());
-    }
+    if s.is_empty() { return Err("content memori tidak boleh kosong".into()); }
     if s.len() > max_bytes {
         return Err(format!(
             "content memori terlalu besar: {} byte > maks {} byte (simpan detail di repo, tulis ringkasan + pointer di memori)",
-            s.len(),
-            max_bytes
+            s.len(), max_bytes
         ));
+    }
+    if let Some(kind) = detect_secret_pattern(s) {
+        return Err(format!("content memori ditolak: terdeteksi pola secret ({kind})"));
     }
     Ok(s.to_string())
 }
@@ -165,6 +195,10 @@ pub fn lint_memories(
             if rec.kind == "checkpoint" && rec.expires_at.is_none() {
                 stats.checkpoint_no_ttl += 1;
                 issues.push("checkpoint tanpa expires_at/TTL".into());
+            }
+            if let Some(kind) = detect_secret_pattern(&rec.content).or_else(|| detect_secret_pattern(&rec.source)) {
+                stats.secret_detected += 1;
+                issues.push(format!("terdeteksi pola secret ({kind})"));
             }
             if !issues.is_empty() {
                 violations.push(LintViolation {
