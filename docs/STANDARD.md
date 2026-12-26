@@ -34,17 +34,21 @@ Untuk mencegah *lost update* dan dua kebenaran (baik lintas agen maupun antar se
 
 ---
 
-## 3. Hierarki Otoritas & Larangan
+## 3. Hierarki Otoritas, Rem Anti-Euphoria, & Batasan
 
 1. **Hierarki kebenaran:**
    `Repo (git/kode aktual)` **>** `Entri noctis-mcp-gw terbaru (verifikasi updated_at, updated_by, stale)` **>** `Memori internal agen (khusus invariant)`.
-2. **Larangan mutlak disimpan di memori (ditegakkan oleh secret-guard di `mem_write` & `--lint-memory`):**
-   - Secret, token, password, PEM private key, atau kredensial apa pun (pola seperti `ghp_`, `github_pat_`, `sk-proj-`, `sk-ant-`, `AKIA...`, `xoxb-`, `Authorization: Bearer <token>`, `BEGIN ... PRIVATE KEY` ditolak otomatis).
+2. **Rem Anti-Euphoria (disiplin scope lintas agen):**
+   - **1 permintaan = 1 scope:** dilarang menambah fitur, file baru, abstraksi ekstra, atau hardening di luar permintaan eksplisit user.
+   - **Ide agen ≠ `decision`:** `kind=decision` hanya untuk keputusan yang sudah disetujui user. Ide tambahan cukup ditawarkan singkat (1–2 kalimat) tanpa langsung dikerjakan atau disimpan sebagai keputusan.
+   - **Key `non-goals` per proyek:** setiap proyek dianjurkan memiliki 1 entri `key="non-goals"` (`kind=decision`) berisi daftar hal yang dilarang/di luar scope agar agen membaca pagar batasnya sejak boot sesi.
+3. **Isi yang dihindari di memori (dikelola disiplin agen & Dashboard UI, tanpa secret-guard otomatis):**
    - Kode sumber mentah atau dump log panjang.
    - Preferensi pribadi user lintas-proyek (milik konfigurasi/profil user, bukan memori proyek).
    - Progres sementara tanpa TTL atau progres yang sudah kadaluwarsa.
+   - Entri yang tidak diinginkan dapat langsung diedit/diarsipkan oleh user melalui Dashboard UI.
 
-3. **Versi skema DB (`PRAGMA user_version`):**
+4. **Versi skema DB (`PRAGMA user_version`):**
    - SQLite menyimpan versi skema (`SCHEMA_VERSION = 2`). Binary yang lebih lama otomatis menolak membuka DB dengan `user_version` lebih baru agar tidak terjadi kerusakan diam-diam saat rollback/deploy VPS.
 
 ---

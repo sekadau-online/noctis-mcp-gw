@@ -59,8 +59,8 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/memory/claims.rs` | 229 | `claim_acquire`, `claim_acquire_opts`, `claim_acquire_many` |
 | `src/memory/lease_guard.rs` | 154 | `LeaseGuard`, `ClaimAcquireOpts`, `with_defaults`, `ClaimRenewOpts`, `BreakLeaseResult`, `sqlite_now_secs`, `mint_lease_token`, `parse_lease_token_epoch`, `current_epoch_tx`, `bump_epoch_tx`, `purge_expired_claims_tx`, `suggested_backoff_ms` |
 | `src/memory/lease_verify.rs` | 115 | `verify_lease_tx`, `verify_no_active_claim_tx`, `verify_lease`, `verify_unclaimed_or_fenced` |
-| `src/memory/lint.rs` | 186 | `MAX_KEY_LEN`, `MAX_SOURCE_BYTES`, `STALE_CHECKPOINT_DAYS`, `STALE_PERMANENT_DAYS`, `validate_memory_key`, `detect_secret_pattern`, `validate_memory_source`, `validate_memory_content`, `is_record_stale` |
-| `src/memory/lint_audit.rs` | 131 | `LintViolation`, `LintStats`, `LintReport`, `lint_memories` |
+| `src/memory/lint.rs` | 106 | `MAX_KEY_LEN`, `MAX_SOURCE_BYTES`, `STALE_CHECKPOINT_DAYS`, `STALE_PERMANENT_DAYS`, `validate_memory_key`, `validate_memory_source`, `validate_memory_content`, `is_record_stale` |
+| `src/memory/lint_audit.rs` | 124 | `LintViolation`, `LintStats`, `LintReport`, `lint_memories` |
 | `src/memory/maintenance.rs` | 80 | `read_stats`, `purge_expired_db`, `vacuum_db` |
 | `src/memory/migrations.rs` | 148 | `INIT_SQL`, `check_schema_version`, `migrate_schema` |
 | `src/memory/mod.rs` | 17 | — |
