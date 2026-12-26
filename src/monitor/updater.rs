@@ -111,6 +111,9 @@ pub async fn apply_update(
     if !ctx.policy.update_enabled {
         return Err("self-update dinonaktifkan di policy.json (set update_enabled: true)".into());
     }
+    let pub_hex = ctx.policy.update_public_key_hex.as_deref().ok_or_else(|| {
+        "self-update ditolak (fail-closed): update_public_key_hex wajib diisi di policy.json saat update_enabled=true".to_string()
+    })?;
     let rel = fetch_latest_release(&ctx.policy.update_repo).await?;
     let (target, bin_name, is_zip) = current_target();
     if target == "unsupported" {
@@ -125,14 +128,11 @@ pub async fn apply_update(
 
     let client = build_http_client()?;
     let sums_bytes = download_bytes(&client, &sums_asset.browser_download_url, 256 * 1024).await?;
-    let mut verified_sig = false;
-    if let Some(ref pub_hex) = ctx.policy.update_public_key_hex {
-        let sig_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.sig")
-            .ok_or_else(|| "SHA256SUMS.sig wajib ada saat update_public_key_hex aktif".to_string())?;
-        let sig_bytes = download_bytes(&client, &sig_asset.browser_download_url, 4096).await?;
-        verify_ed25519_signature(pub_hex, &sums_bytes, &sig_bytes)?;
-        verified_sig = true;
-    }
+    let sig_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.sig")
+        .ok_or_else(|| "SHA256SUMS.sig wajib ada untuk verifikasi tanda tangan Ed25519".to_string())?;
+    let sig_bytes = download_bytes(&client, &sig_asset.browser_download_url, 4096).await?;
+    verify_ed25519_signature(pub_hex, &sums_bytes, &sig_bytes)?;
+    let verified_sig = true;
 
     let sums_text = String::from_utf8(sums_bytes).map_err(|_| "SHA256SUMS bukan UTF-8".to_string())?;
     let expected_sha = parse_sha256sums(&sums_text, &asset.name)?;

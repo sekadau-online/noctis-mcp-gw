@@ -47,7 +47,7 @@ pub async fn run_page_actions(page: &mut PageSession, actions: &[PageAction]) ->
                 wait_selector(page, selector, (*timeout_ms).min(15_000)).await?;
             }
             PageAction::Click { selector } => {
-                let sel = serde_json::to_string(selector).unwrap();
+                let sel = serde_json::to_string(selector).map_err(|e| e.to_string())?;
                 let ok = page
                     .eval_value(&format!(
                         "(() => {{ const el = document.querySelector({sel}); if (!el) return false; el.scrollIntoView({{block:'center'}}); el.click(); return true; }})()"
@@ -59,7 +59,7 @@ pub async fn run_page_actions(page: &mut PageSession, actions: &[PageAction]) ->
                 page.drain(Duration::from_millis(120)).await;
             }
             PageAction::Hover { selector } => {
-                let sel = serde_json::to_string(selector).unwrap();
+                let sel = serde_json::to_string(selector).map_err(|e| e.to_string())?;
                 let ok = page
                     .eval_value(&format!(
                         "(() => {{ const el = document.querySelector({sel}); if (!el) return false; const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent('pointermove', {{bubbles:true, clientX:r.left+r.width/2, clientY:r.top+r.height/2}})); el.dispatchEvent(new MouseEvent('mousemove', {{bubbles:true, clientX:r.left+r.width/2, clientY:r.top+r.height/2}})); return true; }})()"
@@ -71,8 +71,8 @@ pub async fn run_page_actions(page: &mut PageSession, actions: &[PageAction]) ->
                 page.drain(Duration::from_millis(120)).await;
             }
             PageAction::Type { selector, text } => {
-                let sel = serde_json::to_string(selector).unwrap();
-                let txt = serde_json::to_string(text).unwrap();
+                let sel = serde_json::to_string(selector).map_err(|e| e.to_string())?;
+                let txt = serde_json::to_string(text).map_err(|e| e.to_string())?;
                 let ok = page
                     .eval_value(&format!(
                         "(() => {{ const el = document.querySelector({sel}); if (!el) return false; el.focus(); el.value = {txt}; el.dispatchEvent(new Event('input', {{bubbles:true}})); el.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }})()"
@@ -95,7 +95,7 @@ pub async fn run_page_actions(page: &mut PageSession, actions: &[PageAction]) ->
 }
 
 async fn wait_selector(page: &mut PageSession, selector: &str, timeout_ms: u64) -> Result<(), String> {
-    let sel = serde_json::to_string(selector).unwrap();
+    let sel = serde_json::to_string(selector).map_err(|e| e.to_string())?;
     let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
     while tokio::time::Instant::now() < deadline {
         if let Ok(Value::Bool(true)) =

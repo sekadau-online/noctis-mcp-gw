@@ -1,5 +1,5 @@
 use crate::helpers::auth::{MonitorCaller, authenticate_monitor_token, extract_bearer};
-use crate::helpers::entropy::random_hex_with_domain;
+use crate::helpers::entropy::random_hex;
 use crate::mcp::http_codec::ParsedHttpRequest;
 use crate::mcp::registry::AppContext;
 use std::collections::HashMap;
@@ -26,8 +26,8 @@ impl MonitorSessionStore {
         Self::default()
     }
 
-    pub fn create(&self, caller: MonitorCaller) -> String {
-        let sid = generate_session_id();
+    pub fn create(&self, caller: MonitorCaller) -> Result<String, String> {
+        let sid = generate_session_id()?;
         let now = Instant::now();
         if let Ok(mut map) = self.inner.lock() {
             map.retain(|_, v| v.expires_at > now);
@@ -51,7 +51,7 @@ impl MonitorSessionStore {
                 },
             );
         }
-        sid
+        Ok(sid)
     }
 
     pub fn get(&self, sid: &str) -> Option<MonitorCaller> {
@@ -156,8 +156,8 @@ pub fn is_https_forwarded(req: &ParsedHttpRequest) -> bool {
         .unwrap_or(false)
 }
 
-fn generate_session_id() -> String {
-    random_hex_with_domain(32, "mon-session")
+fn generate_session_id() -> Result<String, String> {
+    random_hex(32)
 }
 
 #[cfg(test)]
@@ -173,10 +173,10 @@ mod tests {
             role: MonitorRole::Admin,
             allowed_projects: vec!["*".into()],
         };
-        let first = store.create(make_caller(0));
+        let first = store.create(make_caller(0)).unwrap();
         let mut last = String::new();
         for i in 1..=MAX_SESSIONS {
-            last = store.create(make_caller(i));
+            last = store.create(make_caller(i)).unwrap();
         }
         assert!(store.get(&first).is_none(), "sesi tertua harus tereviksi");
         assert!(store.get(&last).is_some(), "sesi terbaru wajib tetap aktif");

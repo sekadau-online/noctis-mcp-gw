@@ -59,6 +59,7 @@ pub fn print_cli_help() {
         "  --lint-memory           Validasi integritas memori terhadap standar v1.0 (exit 2 bila melanggar)".into(),
         "  --recall <PROJECT>      Ambil ringkasan/entri memori lewat shell (--summary|--full, --kind, --query, --keys, --limit)".into(),
         "  --audit-summary         Ringkas audit.jsonl per agen/tool/proyek tanpa skrip tambahan".into(),
+        "  --verify-audit          Verifikasi integritas rantai SHA-256 tamper-evident pada audit.jsonl (exit 2 bila rusak)".into(),
         "  --check-claims <RES..>  Cek konflik claim aktif agen lain (0 token; exit 2 bila konflik)".into(),
         "  --sync-map              Regenerasi MAP.md dari struktur src/ & registri tool".into(),
         "  -h, --help              Tampilkan bantuan ini".into(),

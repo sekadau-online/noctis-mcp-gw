@@ -1,5 +1,5 @@
 use crate::helpers::auth::authenticate_bearer;
-use crate::helpers::entropy::random_hex_with_domain;
+use crate::helpers::entropy::random_hex;
 use crate::mcp::http_codec::{
     read_http_request, send_empty, send_json, send_json_with_headers, send_rate_limited,
 };
@@ -169,7 +169,13 @@ async fn handle_connection(
         Some(resp) => {
             let txt = serde_json::to_string(&resp).unwrap_or_default();
             if is_init {
-                let sid = new_session_id();
+                let sid = match new_session_id() {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let body = json!({ "error": e }).to_string();
+                        return send_json(&mut stream, 503, "Service Unavailable", &body).await;
+                    }
+                };
                 if let Ok(mut map) = sessions.lock() {
                     prune_stale_sessions(&mut map);
                     if map.len() >= 256
@@ -201,8 +207,8 @@ pub fn is_allowed_origin(origin: &str, allowed_hosts: &[String]) -> bool {
         .any(|h| h == &host || (h == "localhost" && host == "[::1]"))
 }
 
-fn new_session_id() -> String {
-    random_hex_with_domain(16, "mcp-session")
+fn new_session_id() -> Result<String, String> {
+    random_hex(16)
 }
 
 async fn shutdown_signal() {

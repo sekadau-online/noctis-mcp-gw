@@ -35,7 +35,12 @@ pub async fn handle_first_run(
     };
     match complete_first_run(rt, body) {
         Ok((caller, payload)) => {
-            let sid = rt.sessions.create(caller);
+            let sid = match rt.sessions.create(caller) {
+                Ok(s) => s,
+                Err(e) => {
+                    return send_json(stream, 503, "Service Unavailable", &json!({ "error": e }).to_string()).await;
+                }
+            };
             let cookie = build_session_cookie(&sid, is_https_forwarded(req), false);
             send_json_with_headers(
                 stream,
@@ -84,7 +89,12 @@ pub async fn handle_login(
     };
     match authenticate_monitor_token(&body.token, &ctx.policy.monitor_tokens) {
         Ok(caller) => {
-            let sid = rt.sessions.create(caller.clone());
+            let sid = match rt.sessions.create(caller.clone()) {
+                Ok(s) => s,
+                Err(e) => {
+                    return send_json(stream, 503, "Service Unavailable", &json!({ "error": e }).to_string()).await;
+                }
+            };
             let cookie = build_session_cookie(&sid, is_https_forwarded(req), false);
             ctx.audit.record_ctx(
                 "monitor_login",

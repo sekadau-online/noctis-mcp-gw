@@ -44,14 +44,35 @@ pub fn try_decode_chunked(buf: &[u8]) -> Result<Option<Vec<u8>>, (u16, String)> 
         let size_line = std::str::from_utf8(&buf[pos..pos + rel_crlf])
             .map_err(|_| (400, r#"{"error":"ukuran chunk bukan UTF-8"}"#.into()))?;
         let hex = size_line.split(';').next().unwrap_or("").trim();
+        if hex.is_empty() || hex.len() > 16 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err((400, r#"{"error":"ukuran chunk tidak valid"}"#.into()));
+        }
         let size = usize::from_str_radix(hex, 16)
             .map_err(|_| (400, r#"{"error":"ukuran chunk tidak valid"}"#.into()))?;
         pos += rel_crlf + 2;
         if size == 0 {
-            if buf.len() < pos + 2 {
+            let rem = &buf[pos..];
+            if rem.len() < 2 {
                 return Ok(None);
             }
-            return Ok(Some(out));
+            if rem.starts_with(b"\r\n") {
+                return Ok(Some(out));
+            }
+            // Dukung trailer headers RFC 9112 yang diakhiri \r\n\r\n dengan batas ukuran ketat
+            if rem.len() > 4096 {
+                return Err((400, r#"{"error":"trailer chunked terlalu besar"}"#.into()));
+            }
+            if let Some(end) = rem.windows(4).position(|w| w == b"\r\n\r\n") {
+                let trailer = &rem[..end];
+                if trailer.split(|&b| b == b'\n').all(|l| l.contains(&b':')) {
+                    return Ok(Some(out));
+                }
+                return Err((400, r#"{"error":"terminator chunked tidak valid"}"#.into()));
+            }
+            if !rem.contains(&b':') && rem.len() >= 2 && rem.contains(&b'\n') {
+                return Err((400, r#"{"error":"terminator chunked tidak valid"}"#.into()));
+            }
+            return Ok(None);
         }
         if out.len().saturating_add(size) > MAX_BODY_BYTES {
             return Err((413, r#"{"error":"body melebihi 2 MB"}"#.into()));

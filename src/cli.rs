@@ -1,3 +1,4 @@
+use crate::helpers::audit_verify::verify_audit_chain;
 use crate::helpers::text_budget::truncate_utf8;
 use crate::mcp::registry::AppContext;
 use crate::memory::lint::{is_record_stale, lint_memories};
@@ -124,6 +125,14 @@ pub fn run_audit_summary(
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
+}
+
+/// Jalankan CLI `--verify-audit`: verifikasi rantai SHA-256 tamper-evident pada `audit.jsonl`.
+/// Mengembalikan `true` jika rantai utuh (exit 0) atau `false` jika ada tamper/kerusakan (exit 2).
+pub fn run_verify_audit(ctx: &AppContext) -> Result<bool, String> {
+    let report = verify_audit_chain(ctx.audit.path())?;
+    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    Ok(report.ok)
 }
 
 /// Jalankan CLI `--check-claims <RES...>`: cek konflik claim aktif agen lain.

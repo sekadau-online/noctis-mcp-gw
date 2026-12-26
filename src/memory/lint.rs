@@ -43,11 +43,16 @@ pub fn detect_secret_pattern(text: &str) -> Option<&'static str> {
         ("gho_", "GitHub OAuth token"),
         ("ghu_", "GitHub user token"),
         ("github_pat_", "GitHub fine-grained PAT"),
+        ("glpat-", "GitLab PAT"),
         ("sk-proj-", "OpenAI API key"),
         ("sk-live-", "Live secret API key"),
         ("sk-ant-", "Anthropic API key"),
         ("xoxb-", "Slack bot token"),
         ("xoxp-", "Slack user token"),
+        ("Mid-server-", "Midtrans server key"),
+        ("SB-Mid-server-", "Midtrans sandbox server key"),
+        ("sbp_", "Supabase PAT"),
+        ("eyJhIjoi", "Cloudflare tunnel token"),
     ];
     if let Some((_, label)) = PREFIXES.iter().find(|(p, _)| text.contains(p)) {
         return Some(label);
@@ -60,6 +65,14 @@ pub fn detect_secret_pattern(text: &str) -> Option<&'static str> {
     }) {
         return Some("AWS access key");
     }
+    if text.as_bytes().windows(39).any(|w| {
+        w.starts_with(b"AIza")
+            && w[4..]
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    }) {
+        return Some("Google API key");
+    }
     let lower = text.to_ascii_lowercase();
     if let Some(pos) = lower.find("authorization: bearer ") {
         let tok = text[pos + 22..].split_whitespace().next().unwrap_or("");
@@ -69,6 +82,26 @@ pub fn detect_secret_pattern(text: &str) -> Option<&'static str> {
             && !tok.contains("...")
         {
             return Some("Bearer authorization token");
+        }
+    }
+    for (needle, label) in [
+        ("radius_secret=", "RADIUS shared secret"),
+        ("shared_secret=", "shared secret"),
+        ("cf_tunnel_token=", "Cloudflare tunnel token"),
+    ] {
+        if let Some(pos) = lower.find(needle) {
+            let val = text[pos + needle.len()..]
+                .trim_start_matches(['"', '\'', ' '])
+                .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';'))
+                .next()
+                .unwrap_or("");
+            if val.len() >= 12
+                && !val.starts_with('<')
+                && !val.contains("GANTI_")
+                && !val.contains("...")
+            {
+                return Some(label);
+            }
         }
     }
     None

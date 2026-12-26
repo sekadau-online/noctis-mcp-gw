@@ -24,7 +24,7 @@ pub(crate) fn insert_claim_tx(
 ) -> Result<ClaimRecord, String> {
     let exp = (inp.now + inp.ttl).min(inp.eff_max_exp);
     let epoch = bump_epoch_tx(c, inp.project, &inp.resource)?;
-    let token = mint_lease_token(inp.project, &inp.resource, inp.owner, epoch);
+    let token = mint_lease_token(epoch)?;
     c.execute(
         "INSERT OR REPLACE INTO claims (project, resource, owner, purpose, acquired_at, expires_at,
            lease_epoch, lease_token, state, max_expires_at, progress_step, progress_hash,

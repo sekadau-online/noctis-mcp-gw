@@ -16,7 +16,7 @@ fn audit_cache_handles_incremental_append_and_rotation() {
     let log_path = dir.join("audit.jsonl");
 
     // 1. Append awal + baca cache pertama
-    let logger = AuditLogger::new(Some(log_path.clone()), 1024);
+    let logger = AuditLogger::new(Some(log_path.clone()), 2048);
     logger.record_ctx("mem_recall", Some("agent-1"), Some("proj-a"), &json!({"i": 1}), true, 5, "first");
     let ev1 = read_audit_events(Some(&log_path));
     assert_eq!(ev1.len(), 1);

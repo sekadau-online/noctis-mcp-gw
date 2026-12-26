@@ -43,9 +43,11 @@ impl BrowserPool {
                 tick.tick().await;
                 let mut guard = inner.lock().await;
                 if let Some(proc) = guard.as_mut()
-                    && proc.last_used.elapsed() >= ttl {
-                        shutdown_proc(guard.take().unwrap()).await;
-                    }
+                    && proc.last_used.elapsed() >= ttl
+                    && let Some(dead) = guard.take()
+                {
+                    shutdown_proc(dead).await;
+                }
             }
         });
     }
@@ -72,7 +74,9 @@ impl BrowserPool {
                 proc.last_used = Instant::now();
                 return Ok(proc.ws_url.clone());
             }
-            shutdown_proc(guard.take().unwrap()).await;
+            if let Some(dead) = guard.take() {
+                shutdown_proc(dead).await;
+            }
         }
         let proc = launch_chromium(&self.chromium_bin).await?;
         let url = proc.ws_url.clone();
