@@ -19,6 +19,10 @@ struct MemWriteArgs {
     #[serde(default)]
     source: String,
     expected_version: Option<i64>,
+    #[serde(default)]
+    force: bool,
+    #[serde(default)]
+    supersedes: Vec<String>,
     ttl_secs: Option<u64>,
     /// Nama resource claim untuk fencing guard (default ke `key` bila `lease_token` diisi).
     resource: Option<String>,
@@ -42,11 +46,13 @@ impl Tool for MemWriteTool {
                 "properties": {
                     "action": { "type": "string", "enum": ["upsert", "archive"], "default": "upsert" },
                     "project": { "type": "string", "description": "Nama proyek/scope (wajib kecuali sesi terkunci --project)" },
-                    "key": { "type": "string", "description": "Kunci unik stabil per fakta/keputusan (mis. chart-vol-overlay)" },
+                    "key": { "type": "string", "description": "Kunci unik stabil huruf kecil [a-z0-9._-] maks 48 char (mis. chart-vol-overlay)" },
                     "kind": { "type": "string", "enum": VALID_KINDS, "default": "fact" },
-                    "content": { "type": "string", "description": "Ringkasan padat (wajib saat upsert; jangan simpan kode mentah)" },
-                    "source": { "type": "string", "description": "Sumber verifikasi (mis. file/commit/URL)" },
-                    "expected_version": { "type": "integer", "minimum": 0, "description": "Opsional CAS: 0 = wajib entri baru, N = tolak bila versi aktual != N (anti-timpa)" },
+                    "content": { "type": "string", "description": "Ringkasan padat maks 2048 byte (wajib saat upsert; ditolak bila melebihi batas)" },
+                    "source": { "type": "string", "description": "WAJIB saat upsert: sumber verifikasi (path file, commit, hasil test, atau URL)" },
+                    "expected_version": { "type": "integer", "minimum": 0, "description": "Strict CAS: 0/kosong untuk entri baru; wajib cocok dengan versi aktual untuk overwrite/reaktivasi kecuali force=true" },
+                    "force": { "type": "boolean", "default": false, "description": "Izinkan menimpa/reaktivasi kunci yang sudah ada tanpa expected_version" },
+                    "supersedes": { "type": "array", "items": { "type": "string" }, "description": "Daftar key lama di proyek sama yang otomatis diarsipkan secara atomik dalam 1 transaksi" },
                     "ttl_secs": { "type": "integer", "minimum": 60, "description": "Opsional masa berlaku detik (ideal untuk checkpoint sementara agar tidak menumpuk)" },
                     "resource": { "type": "string", "description": "Nama resource claim untuk fencing guard (wajib bersama lease_token bila berbeda dari key)" },
                     "lease_token": { "type": "string", "description": "Fencing token dari coord_claim; ditolak 409 CAS_CONFLICT jika epoch di SQLite lebih tinggi" }
@@ -91,7 +97,7 @@ impl Tool for MemWriteTool {
                             && ctx.policy.default_checkpoint_ttl_secs >= 60)
                             .then_some(ctx.policy.default_checkpoint_ttl_secs)
                     });
-                    let rec = match ctx.memory.upsert(
+                    let (rec, superseded) = match ctx.memory.upsert_detailed(
                         UpsertMemory {
                             project,
                             key: input.key,
@@ -100,6 +106,8 @@ impl Tool for MemWriteTool {
                             source: input.source,
                             updated_by: caller.agent_id.clone(),
                             expected_version: input.expected_version,
+                            force: input.force,
+                            supersedes: input.supersedes,
                             ttl_secs: effective_ttl,
                             lease_guard,
                             require_lease,
@@ -109,10 +117,12 @@ impl Tool for MemWriteTool {
                         Ok(r) => r,
                         Err(e) => return ToolResult::error(e),
                     };
-                    ToolResult::text(
-                        serde_json::to_string(&json!({ "status": "saved", "record": rec }))
-                            .unwrap_or_default(),
-                    )
+                    let out = if superseded.is_empty() {
+                        json!({ "status": "saved", "record": rec })
+                    } else {
+                        json!({ "status": "saved", "record": rec, "superseded": superseded })
+                    };
+                    ToolResult::text(serde_json::to_string(&out).unwrap_or_default())
                 }
                 "archive" => match ctx.memory.archive_fenced(
                     &project,

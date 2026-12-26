@@ -165,7 +165,7 @@
           <option value="checkpoint">checkpoint</option>
           <option value="preference">preference</option>
         </select>
-        <input class="input" style="flex: 1" placeholder="source (opsional)" bind:value={fSource} />
+        <input class="input" style="flex: 1" placeholder="source (wajib: path/commit/test/URL)" bind:value={fSource} required />
       </div>
       <textarea class="textarea" rows="3" placeholder="Isi memori..." bind:value={fContent} required></textarea>
       <div class="row">

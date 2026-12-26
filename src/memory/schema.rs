@@ -30,7 +30,7 @@ pub struct MemoryRecord {
     pub expires_at: Option<i64>,
 }
 
-/// Input untuk simpan/perbarui (`upsert`) memori konteks dengan optimistic concurrency check.
+/// Input untuk simpan/perbarui (`upsert`) memori konteks dengan strict CAS & fencing lease guard.
 #[derive(Debug, Clone)]
 pub struct UpsertMemory {
     pub project: String,
@@ -40,11 +40,10 @@ pub struct UpsertMemory {
     pub source: String,
     pub updated_by: String,
     pub expected_version: Option<i64>,
-    /// Opsional masa berlaku detik (ideal untuk `checkpoint` sementara agar DB tetap bersih).
+    pub force: bool,
+    pub supersedes: Vec<String>,
     pub ttl_secs: Option<u64>,
-    /// Fencing guard opsional `(resource, lease_token)` untuk mencegah stale write (409 CAS_CONFLICT).
     pub lease_guard: Option<LeaseGuard>,
-    /// Jika true, mutasi wajib membawa `lease_guard` yang valid.
     pub require_lease: bool,
 }
 
@@ -78,6 +77,14 @@ pub struct ClaimRecord {
     pub server_now: i64,
 }
 
+/// Ringkasan per proyek aktif (jumlah entri & timestamp pembaruan terakhir).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    pub project: String,
+    pub active: usize,
+    pub last_updated_at: i64,
+}
+
 /// Statistik ringkas basis data memori & koordinasi untuk `gw_status`.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct MemoryStats {
@@ -85,6 +92,8 @@ pub struct MemoryStats {
     pub archived: usize,
     pub active_claims: usize,
     pub projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_details: Vec<ProjectSummary>,
 }
 
 /// Format portabel untuk `--export` dan `--import` antar mesin/proyek.

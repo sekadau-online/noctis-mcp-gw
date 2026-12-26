@@ -1,4 +1,5 @@
 pub mod browser;
+pub mod cli;
 pub mod helpers;
 pub mod map_sync;
 pub mod mcp;

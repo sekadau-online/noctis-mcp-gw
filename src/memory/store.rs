@@ -1,12 +1,12 @@
 use crate::helpers::text_budget::truncate_utf8;
-use crate::memory::lease_guard::{
-    LeaseGuard, sqlite_now_secs, verify_lease_tx, verify_no_active_claim_tx,
-};
-use crate::memory::query::{purge_expired_db, read_stats, recall_rows, vacuum_db};
+use crate::memory::cas::{apply_supersedes_tx, enforce_cas_tx, enforce_mem_fence_tx};
+use crate::memory::lease_guard::{LeaseGuard, sqlite_now_secs};
+use crate::memory::lint::{validate_memory_content, validate_memory_key, validate_memory_source};
+use crate::memory::query::{purge_expired_db, read_stats, recall_by_keys, recall_rows, vacuum_db};
 use crate::memory::schema::{
     INIT_SQL, MemoryRecord, MemoryStats, UpsertMemory, migrate_schema, normalize_kind,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -44,17 +44,18 @@ impl MemoryStore {
         f(guard.as_ref().unwrap())
     }
 
-    /// Simpan/perbarui memori secara atomik (`BEGIN IMMEDIATE`) dengan optimistic CAS & fencing lease guard.
-    pub fn upsert(&self, item: UpsertMemory, max_content_bytes: usize) -> Result<MemoryRecord, String> {
+    /// Simpan/perbarui memori secara atomik (`BEGIN IMMEDIATE`) dengan validasi v1.0, strict CAS,
+    /// fencing lease guard, & auto-archive `supersedes`.
+    pub fn upsert_detailed(
+        &self,
+        item: UpsertMemory,
+        max_content_bytes: usize,
+    ) -> Result<(MemoryRecord, Vec<String>), String> {
         let project = clean_id(&item.project, "project")?;
-        let key = clean_id(&item.key, "key")?;
+        let key = validate_memory_key(&item.key)?;
         let kind = normalize_kind(&item.kind)?;
-        let content_trimmed = item.content.trim();
-        if content_trimmed.is_empty() {
-            return Err("content memori tidak boleh kosong".into());
-        }
-        let content = truncate_utf8(content_trimmed, max_content_bytes);
-        let source = truncate_utf8(item.source.trim(), 240);
+        let content = validate_memory_content(&item.content, max_content_bytes)?;
+        let source = validate_memory_source(&item.source)?;
         let updated_by = truncate_utf8(item.updated_by.trim(), 80);
 
         self.with_conn(|c| {
@@ -64,33 +65,8 @@ impl MemoryStore {
                 let now = sqlite_now_secs(c)?;
                 let expires_at = item.ttl_secs.map(|t| now + t.clamp(60, 365 * 86_400) as i64);
                 enforce_mem_fence_tx(c, &project, &key, item.lease_guard.as_ref(), item.require_lease, now)?;
+                let next_ver = enforce_cas_tx(c, &project, &key, item.expected_version, item.force)?;
 
-                let existing: Option<(i64, String)> = c
-                    .query_row(
-                        "SELECT version, updated_by FROM memories WHERE project = ?1 AND key = ?2",
-                        params![project, key],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .optional()
-                    .map_err(|e| format!("gagal cek versi memori: {e}"))?;
-
-                if let Some(exp) = item.expected_version {
-                    match &existing {
-                        Some((cur, by)) if *cur != exp => {
-                            return Err(format!(
-                                "409 CAS_CONFLICT: konflik versi memori '{project}/{key}': expected v{exp}, aktual v{cur} (diubah oleh '{by}')"
-                            ));
-                        }
-                        None if exp != 0 => {
-                            return Err(format!(
-                                "409 CAS_CONFLICT: konflik versi memori '{project}/{key}': expected v{exp}, tetapi entri belum ada"
-                            ));
-                        }
-                        _ => {}
-                    }
-                }
-
-                let next_ver = existing.map(|(v, _)| v + 1).unwrap_or(1);
                 c.execute(
                     "INSERT INTO memories (project, key, kind, content, source, status, version, updated_by, created_at, updated_at, expires_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8, ?8, ?9)
@@ -102,16 +78,22 @@ impl MemoryStore {
                 )
                 .map_err(|e| format!("gagal simpan memori: {e}"))?;
 
-                Ok(MemoryRecord {
+                let superseded = apply_supersedes_tx(c, &project, &key, &item.supersedes, &updated_by, now)?;
+                let rec = MemoryRecord {
                     project, key, kind, content, source, status: "active".into(),
                     version: next_ver, updated_by, updated_at: now, expires_at,
-                })
+                };
+                Ok((rec, superseded))
             })();
             match res {
-                Ok(rec) => { c.execute_batch("COMMIT").map_err(|e| format!("gagal commit: {e}"))?; Ok(rec) }
+                Ok(out) => { c.execute_batch("COMMIT").map_err(|e| format!("gagal commit: {e}"))?; Ok(out) }
                 Err(e) => { let _ = c.execute_batch("ROLLBACK"); Err(e) }
             }
         })
+    }
+
+    pub fn upsert(&self, item: UpsertMemory, max_content_bytes: usize) -> Result<MemoryRecord, String> {
+        self.upsert_detailed(item, max_content_bytes).map(|(rec, _)| rec)
     }
 
     pub fn archive(&self, project: &str, key: &str, updated_by: &str) -> Result<bool, String> {
@@ -162,6 +144,16 @@ impl MemoryStore {
         self.with_conn(|c| recall_rows(c, project, kind, query, limit))
     }
 
+    pub fn recall_by_keys(
+        &self,
+        project: Option<&str>,
+        kind: Option<&str>,
+        keys: &[String],
+        limit: usize,
+    ) -> Result<Vec<MemoryRecord>, String> {
+        self.with_conn(|c| recall_by_keys(c, project, kind, keys, limit))
+    }
+
     /// Bersihkan memori & claim yang sudah kadaluwarsa secara ringan (tanpa full VACUUM).
     pub fn purge_expired(&self) -> Result<(usize, usize), String> {
         self.with_conn(purge_expired_db)
@@ -185,26 +177,6 @@ impl MemoryStore {
     }
 }
 
-fn enforce_mem_fence_tx(
-    c: &Connection,
-    project: &str,
-    key: &str,
-    lease_guard: Option<&LeaseGuard>,
-    require_lease: bool,
-    now: i64,
-) -> Result<(), String> {
-    if let Some(guard) = lease_guard {
-        verify_lease_tx(c, project, guard, now).map(|_| ())
-    } else if require_lease {
-        Err(format!(
-            "409 CAS_CONFLICT: mutasi memori '{project}/{key}' wajib membawa (resource, lease_token) aktif"
-        ))
-    } else {
-        let mem_key = format!("mem:{key}");
-        verify_no_active_claim_tx(c, project, &[key, &mem_key], now)
-    }
-}
-
 pub(crate) fn clean_id(raw: &str, field: &str) -> Result<String, String> {
     let s = raw.trim();
     if s.is_empty() || s.len() > 120 {
@@ -221,7 +193,8 @@ mod tests {
         UpsertMemory {
             project: "p1".into(), key: "k1".into(), kind: "decision".into(),
             content: content.into(), source: "doc".into(), updated_by: by.into(),
-            expected_version: exp, ttl_secs: ttl, lease_guard: None, require_lease: false,
+            expected_version: exp, force: false, supersedes: Vec::new(),
+            ttl_secs: ttl, lease_guard: None, require_lease: false,
         }
     }
 

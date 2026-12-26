@@ -167,7 +167,7 @@ async fn monitor_enforces_auth_cookies_project_scope_and_admin_roles() {
         "POST",
         "/api/monitor/memories/upsert",
         &[("Authorization", &bearer)],
-        &json!({ "project": "proj-1", "key": "k1", "kind": "decision", "content": "ok" }).to_string(),
+        &json!({ "project": "proj-1", "key": "k1", "kind": "decision", "content": "ok", "source": "monitor-test" }).to_string(),
     )
     .await;
     assert_eq!(code, 200);

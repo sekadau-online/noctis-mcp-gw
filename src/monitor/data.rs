@@ -34,6 +34,8 @@ pub struct UpsertMemoryReq {
     #[serde(default)]
     pub source: String,
     pub expected_version: Option<i64>,
+    #[serde(default)]
+    pub force: bool,
     pub ttl_secs: Option<u64>,
 }
 
@@ -164,6 +166,8 @@ pub fn upsert_memory(
             source: req.source,
             updated_by: format!("monitor:{}", caller.agent_id),
             expected_version: req.expected_version,
+            force: req.force,
+            supersedes: Vec::new(),
             ttl_secs: req.ttl_secs,
             lease_guard: None,
             require_lease: false,

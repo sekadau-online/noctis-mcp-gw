@@ -1,5 +1,5 @@
 use crate::memory::lease_guard::sqlite_now_secs;
-use crate::memory::schema::{MemoryRecord, MemoryStats, normalize_kind};
+use crate::memory::schema::{MemoryRecord, MemoryStats, ProjectSummary, normalize_kind};
 use rusqlite::{Connection, Row, params};
 
 /// Pecah query bebas menjadi token aman untuk FTS5 (tahan `-`, `/`, `:`, tanda kutip).
@@ -98,7 +98,63 @@ fn run_fts_query(
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
-/// Baca statistik ringkas jumlah entri aktif/arsip, claim aktif, & daftar proyek.
+/// Ambil memori aktif secara presisi berdasarkan daftar `keys` (tanpa tebakan FTS5).
+pub fn recall_by_keys(
+    c: &Connection,
+    project: Option<&str>,
+    kind: Option<&str>,
+    keys: &[String],
+    limit: usize,
+) -> Result<Vec<MemoryRecord>, String> {
+    let proj = project.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let knd = match kind.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(k) => Some(normalize_kind(k)?),
+        None => None,
+    };
+    let clean_keys: Vec<String> = keys
+        .iter()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .take(30)
+        .collect();
+    if clean_keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lim = limit.clamp(1, 30);
+    let now = sqlite_now_secs(c)?;
+    let mut stmt = c
+        .prepare(
+            "SELECT project, key, kind, content, source, status, version, updated_by, updated_at, expires_at
+             FROM memories
+             WHERE status = 'active'
+               AND (expires_at IS NULL OR expires_at > ?1)
+               AND (?2 IS NULL OR project = ?2)
+               AND (?3 IS NULL OR kind = ?3)
+               AND key = ?4
+             ORDER BY updated_at DESC",
+        )
+        .map_err(|e| format!("gagal prepare recall_by_keys: {e}"))?;
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for k in clean_keys {
+        if out.len() >= lim || !seen.insert(k.clone()) {
+            continue;
+        }
+        let rows = stmt
+            .query_map(params![now, proj, knd, k], row_to_record)
+            .map_err(|e| format!("gagal eksekusi recall_by_keys: {e}"))?;
+        for r in rows {
+            if out.len() >= lim {
+                break;
+            }
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+    }
+    Ok(out)
+}
+
+/// Baca statistik ringkas jumlah entri aktif/arsip, claim aktif, & ringkasan per proyek.
 pub fn read_stats(c: &Connection) -> Result<MemoryStats, String> {
     let now = sqlite_now_secs(c)?;
     let active: usize = c
@@ -115,14 +171,25 @@ pub fn read_stats(c: &Connection) -> Result<MemoryStats, String> {
         )
         .unwrap_or(0);
     let mut stmt = c
-        .prepare("SELECT DISTINCT project FROM memories WHERE status='active' ORDER BY project")
+        .prepare(
+            "SELECT project, COUNT(*), MAX(updated_at)
+             FROM memories WHERE status='active'
+             GROUP BY project ORDER BY project",
+        )
         .map_err(|e| e.to_string())?;
-    let projects = stmt
-        .query_map([], |r| r.get::<_, String>(0))
+    let project_details: Vec<ProjectSummary> = stmt
+        .query_map([], |r| {
+            Ok(ProjectSummary {
+                project: r.get(0)?,
+                active: r.get(1)?,
+                last_updated_at: r.get(2)?,
+            })
+        })
         .map_err(|e| e.to_string())?
         .flatten()
         .collect();
-    Ok(MemoryStats { active, archived, active_claims, projects })
+    let projects = project_details.iter().map(|d| d.project.clone()).collect();
+    Ok(MemoryStats { active, archived, active_claims, projects, project_details })
 }
 
 /// Bersihkan memori & claim kadaluwarsa secara ringan tanpa `VACUUM` penuh (cocok untuk background task).
