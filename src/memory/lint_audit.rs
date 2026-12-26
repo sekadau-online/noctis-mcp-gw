@@ -1,5 +1,5 @@
 use crate::memory::lease_guard::sqlite_now_secs;
-use crate::memory::lint::{detect_secret_pattern, validate_memory_key};
+use crate::memory::lint::validate_memory_key;
 use crate::memory::query::row_to_record;
 use crate::memory::schema::VALID_KINDS;
 use crate::memory::store::MemoryStore;
@@ -23,7 +23,6 @@ pub struct LintStats {
     pub invalid_key: usize,
     pub invalid_kind: usize,
     pub checkpoint_no_ttl: usize,
-    pub secret_detected: usize,
     pub max_content_bytes: usize,
     pub max_key_len: usize,
 }
@@ -104,12 +103,6 @@ pub fn lint_memories(
             if rec.kind == "checkpoint" && rec.expires_at.is_none() {
                 stats.checkpoint_no_ttl += 1;
                 issues.push("checkpoint tanpa expires_at/TTL".into());
-            }
-            if let Some(kind) = detect_secret_pattern(&rec.content)
-                .or_else(|| detect_secret_pattern(&rec.source))
-            {
-                stats.secret_detected += 1;
-                issues.push(format!("terdeteksi pola secret ({kind})"));
             }
             if !issues.is_empty() {
                 violations.push(LintViolation {

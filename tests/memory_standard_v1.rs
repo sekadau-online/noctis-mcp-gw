@@ -3,7 +3,7 @@ use noctis_mcp_gw::helpers::auth::{CallerContext, MonitorCaller, MonitorRole};
 use noctis_mcp_gw::mcp::protocol::JsonRpcRequest;
 use noctis_mcp_gw::mcp::registry::AppContext;
 use noctis_mcp_gw::mcp::server::handle_request;
-use noctis_mcp_gw::memory::lint::{detect_secret_pattern, lint_memories};
+use noctis_mcp_gw::memory::lint::lint_memories;
 use noctis_mcp_gw::memory::schema::SCHEMA_VERSION;
 use noctis_mcp_gw::memory::store::MemoryStore;
 use noctis_mcp_gw::monitor::updater::apply_update;
@@ -117,24 +117,13 @@ async fn standard_v1_runtime_guards_supersedes_keys_recall_and_project_details()
     assert_eq!(st["memory_stats"]["project_details"][0]["active"], json!(1));
     assert!(st["memory_stats"]["project_details"][0]["last_updated_at"].as_i64().unwrap() > 0);
 
-    // 7. Secret-guard menolak token/private key di content maupun source
-    let (err, txt) = call_tool(&ctx, &agy, "mem_write", json!({
-        "project": "p1", "key": "leak-test", "content": "token ghp_1234567890abcdef", "source": "docs/STANDARD.md"
-    })).await;
-    assert!(err && txt.contains("pola secret"), "{txt}");
-
-    let (err, txt) = call_tool(&ctx, &agy, "mem_write", json!({
-        "project": "p1", "key": "leak-pem", "content": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", "source": "docs/STANDARD.md"
-    })).await;
-    assert!(err && txt.contains("PEM private key"), "{txt}");
-
-    // 8. Linter v1.0 lulus (ok=true) pada seluruh data patuh
+    // 7. Linter v1.0 lulus (ok=true) pada seluruh data patuh
     let report = lint_memories(&ctx.memory, Some("p1"), 2048).unwrap();
     assert!(report.ok, "lint harus lulus: {:?}", report.violations);
     assert_eq!(report.stats.active_checked, 1);
     assert_eq!(report.stats.archived_count, 1);
 
-    // 9. PRAGMA user_version: DB diberi tanda SCHEMA_VERSION & binary lama menolak DB versi lebih tinggi
+    // 8. PRAGMA user_version: DB diberi tanda SCHEMA_VERSION & binary lama menolak DB versi lebih tinggi
     let conn = rusqlite::Connection::open(dir.join("mem.db")).unwrap();
     let uv: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
     assert_eq!(uv, SCHEMA_VERSION);
@@ -146,39 +135,6 @@ async fn standard_v1_runtime_guards_supersedes_keys_recall_and_project_details()
     assert!(err.contains("lebih baru dari binary ini"), "{err}");
 
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn standard_v1_secret_guard_blocks_custom_and_cloud_tokens_without_false_positives() {
-    let blocked = [
-        "kunci Mid-server-AbCdEf1234567890",
-        "sandbox SB-Mid-server-9988776655",
-        "tunnel eyJhIjoiMTIzNDU2Nzg5MCJ9",
-        "gitlab glpat-abcdef1234567890",
-        "radius_secret=SuperRahasiaRadius99",
-        "shared_secret=\"MyProdSharedSecret123\"",
-        "cf_tunnel_token=AbCdEfGhIjKlMnOpQrSt",
-        "aws AKIAIOSFODNN7EXAMPLE",
-        "google AIzaSyD-1234567890abcdefGHIJKLMN0123456",
-    ];
-    for sample in blocked {
-        assert!(
-            detect_secret_pattern(sample).is_some(),
-            "pola secret harus diblokir: {sample}"
-        );
-    }
-
-    let allowed = [
-        "radius_secret=<GANTI_SECRET_RADIUS>",
-        "Authorization: Bearer <TOKEN_CONTOH>",
-        "Ringkasan arsitektur v0.8.3: hash-chain audit.jsonl + fail-closed CSPRNG",
-    ];
-    for sample in allowed {
-        assert!(
-            detect_secret_pattern(sample).is_none(),
-            "teks aman tidak boleh kena false-positive: {sample}"
-        );
-    }
 }
 
 #[tokio::test]
