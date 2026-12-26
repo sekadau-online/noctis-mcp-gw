@@ -1,10 +1,15 @@
+use crate::helpers::auth::sha256_hex;
+use crate::helpers::setup::set_file_private;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Nilai `prev_hash` untuk entri pertama pada rantai audit tamper-evident.
+pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 #[derive(Serialize)]
 struct AuditEntry<'a> {
@@ -22,14 +27,15 @@ struct AuditEntry<'a> {
     truncated: Option<bool>,
     summary: &'a str,
     args: Value,
+    prev_hash: &'a str,
 }
 
-/// Audit logger JSONL ringan dengan redaksi otomatis field sensitif & rotasi tersinkronisasi mutex.
+/// Audit logger JSONL tamper-evident (hash-chain SHA-256) dengan redaksi otomatis & rotasi aman.
 #[derive(Clone, Debug)]
 pub struct AuditLogger {
     path: Option<PathBuf>,
     max_bytes: u64,
-    write_lock: Arc<Mutex<()>>,
+    write_lock: Arc<Mutex<Option<String>>>,
 }
 
 impl AuditLogger {
@@ -37,7 +43,7 @@ impl AuditLogger {
         Self {
             path,
             max_bytes: max_bytes.max(1024),
-            write_lock: Arc::new(Mutex::new(())),
+            write_lock: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -83,6 +89,17 @@ impl AuditLogger {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
+        let redacted = redact_value(args);
+
+        let mut last_hash = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let rotated = rotated_audit_path(path);
+        if !path.exists() && !rotated.exists() {
+            *last_hash = None;
+        }
+        let prev_hash = last_hash
+            .clone()
+            .unwrap_or_else(|| read_tail_hash(path, &rotated).unwrap_or_else(|| GENESIS_HASH.into()));
+
         let entry = AuditEntry {
             ts_ms,
             tool,
@@ -93,13 +110,18 @@ impl AuditLogger {
             response_bytes,
             truncated,
             summary,
-            args: redact_value(args),
+            args: redacted,
+            prev_hash: &prev_hash,
         };
-        let Ok(line) = serde_json::to_string(&entry) else {
+        let Ok(body_json) = serde_json::to_string(&entry) else {
             return;
         };
+        let Some(prefix) = body_json.strip_suffix('}') else {
+            return;
+        };
+        let hash = sha256_hex(&body_json);
+        let line = format!("{prefix},\"hash\":\"{hash}\"}}");
 
-        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -108,14 +130,33 @@ impl AuditLogger {
         if let Ok(meta) = std::fs::metadata(path)
             && meta.len() >= self.max_bytes
         {
-            let mut rotated = path.as_os_str().to_os_string();
-            rotated.push(".1");
-            let _ = std::fs::rename(path, PathBuf::from(rotated));
+            let _ = std::fs::rename(path, &rotated);
         }
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(f, "{line}");
+            set_file_private(path);
+            if writeln!(f, "{line}").is_ok() {
+                *last_hash = Some(hash);
+            }
         }
     }
+}
+
+pub(crate) fn rotated_audit_path(path: &Path) -> PathBuf {
+    let mut rotated = path.as_os_str().to_os_string();
+    rotated.push(".1");
+    PathBuf::from(rotated)
+}
+
+fn read_tail_hash(active: &Path, rotated: &Path) -> Option<String> {
+    extract_last_line_hash(active).or_else(|| extract_last_line_hash(rotated))
+}
+
+fn extract_last_line_hash(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let last = raw.lines().rev().find(|l| !l.trim().is_empty())?;
+    let val: Value = serde_json::from_str(last).ok()?;
+    let h = val.get("hash")?.as_str()?;
+    (h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).then(|| h.to_string())
 }
 
 /// Redaksi field sensitif (token/secret/password/api_key/cookie/header auth) sebelum ditulis ke log.
@@ -157,10 +198,11 @@ pub fn redact_value(val: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::helpers::audit_verify::verify_audit_chain;
     use serde_json::json;
 
     #[test]
-    fn redacts_sensitive_keys_and_rotates_oversized_log() {
+    fn redacts_sensitive_keys_rotates_and_preserves_hash_chain() {
         let input = json!({
             "url": "http://localhost:5173",
             "api_key": "secret123",
@@ -180,6 +222,9 @@ mod tests {
             logger.record("qa_inspect", &json!({"i": i, "pad": "x".repeat(80)}), true, 1, "ok");
         }
         assert!(dir.join("audit.jsonl.1").exists(), "log harus ter-rotate ke audit.jsonl.1");
+        let report = verify_audit_chain(Some(&log_path)).unwrap();
+        assert!(report.ok, "rantai hash harus valid lintas rotasi: {:?}", report.errors);
+        assert!(report.chained_entries > 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

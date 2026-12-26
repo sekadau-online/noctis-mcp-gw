@@ -1,5 +1,5 @@
 use crate::helpers::auth::sha256_hex;
-use crate::helpers::entropy::random_hex_with_domain;
+use crate::helpers::entropy::random_hex;
 use crate::helpers::rate_limit::RateLimiter;
 use crate::mcp::registry::AppContext;
 use crate::monitor::sessions::MonitorSessionStore;
@@ -29,7 +29,7 @@ impl MonitorRuntime {
     ) -> (Self, Option<String>) {
         let needs = ctx.policy.monitor_tokens.is_empty();
         let plain_code = if needs && !quick_setup {
-            Some(generate_setup_code())
+            generate_setup_code()
         } else {
             None
         };
@@ -46,7 +46,7 @@ impl MonitorRuntime {
     }
 
     pub fn current_ctx(&self) -> AppContext {
-        self.ctx.read().expect("monitor ctx lock rusak").clone()
+        self.ctx.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn needs_setup(&self) -> bool {
@@ -105,7 +105,7 @@ pub fn is_loopback_bind(bind_addr: &str) -> bool {
         || low.starts_with("[::1]:")
 }
 
-fn generate_setup_code() -> String {
-    let hex = random_hex_with_domain(8, "setup-code").to_ascii_uppercase();
-    format!("SETUP-{}-{}", &hex[..4], &hex[4..8])
+fn generate_setup_code() -> Option<String> {
+    let hex = random_hex(8).ok()?.to_ascii_uppercase();
+    Some(format!("SETUP-{}-{}", &hex[..4], &hex[4..8]))
 }

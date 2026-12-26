@@ -1,5 +1,6 @@
 pub mod atomic_io;
 pub mod audit;
+pub mod audit_verify;
 pub mod auth;
 pub mod entropy;
 pub mod img_opt;

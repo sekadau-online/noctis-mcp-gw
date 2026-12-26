@@ -131,13 +131,13 @@ fn set_dir_private(path: &Path) {
 fn set_dir_private(_path: &Path) {}
 
 #[cfg(unix)]
-fn set_file_private(path: &Path) {
+pub(crate) fn set_file_private(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
 }
 
 #[cfg(not(unix))]
-fn set_file_private(_path: &Path) {}
+pub(crate) fn set_file_private(_path: &Path) {}
 
 #[cfg(test)]
 mod tests {

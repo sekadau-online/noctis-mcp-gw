@@ -158,7 +158,7 @@ impl PageSession {
 
     /// Screenshot terpotong tepat pada bounding-box satu elemen CSS (lebih tajam & lebih hemat token).
     pub async fn screenshot_element_png(&mut self, selector: &str) -> Result<Vec<u8>, String> {
-        let sel = serde_json::to_string(selector).unwrap();
+        let sel = serde_json::to_string(selector).map_err(|e| e.to_string())?;
         let rect = self
             .eval_value(&format!(
                 "(() => {{ const el = document.querySelector({sel}); if (!el) return null; el.scrollIntoView({{block:'center'}}); const r = el.getBoundingClientRect(); return {{ x: Math.max(0, r.left + window.scrollX), y: Math.max(0, r.top + window.scrollY), width: r.width, height: r.height }}; }})()"

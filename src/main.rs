@@ -1,4 +1,6 @@
-use noctis_mcp_gw::cli::{run_audit_summary, run_check_claims, run_cli_recall, run_lint_memory};
+use noctis_mcp_gw::cli::{
+    run_audit_summary, run_check_claims, run_cli_recall, run_lint_memory, run_verify_audit,
+};
 use noctis_mcp_gw::cli_init::{print_cli_help, run_init_cli};
 use noctis_mcp_gw::helpers::auth::{CallerContext, sha256_hex};
 use noctis_mcp_gw::helpers::setup::default_data_dir;
@@ -138,6 +140,14 @@ async fn main() {
     if args.iter().any(|a| a == "--audit-summary") {
         if let Err(e) = run_audit_summary(&ctx, &args, cli_project.as_deref()) {
             fatal(&e);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--verify-audit") {
+        match run_verify_audit(&ctx) {
+            Ok(true) => {}
+            Ok(false) => std::process::exit(2),
+            Err(e) => fatal(&e),
         }
         return;
     }

@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "noctis-mcp-gw"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

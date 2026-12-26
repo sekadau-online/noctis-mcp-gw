@@ -1,3 +1,4 @@
+use crate::helpers::setup::set_file_private;
 use crate::helpers::text_budget::truncate_utf8;
 use crate::memory::cas::{apply_supersedes_tx, enforce_cas_tx, enforce_mem_fence_tx};
 use crate::memory::lease_guard::{LeaseGuard, sqlite_now_secs};
@@ -37,13 +38,17 @@ impl MemoryStore {
             }
             let c = Connection::open(&self.db_path)
                 .map_err(|e| format!("gagal buka memory_db {}: {e}", self.db_path.display()))?;
+            set_file_private(&self.db_path);
             check_schema_version(&c)?;
             c.execute_batch(INIT_SQL)
                 .map_err(|e| format!("gagal inisialisasi skema SQLite FTS5: {e}"))?;
             migrate_schema(&c)?;
             *guard = Some(c);
         }
-        f(guard.as_ref().unwrap())
+        let conn = guard
+            .as_ref()
+            .ok_or_else(|| "koneksi SQLite memory_db belum siap".to_string())?;
+        f(conn)
     }
 
     /// Simpan/perbarui memori secara atomik (`BEGIN IMMEDIATE`) dengan validasi v1.0, strict CAS,

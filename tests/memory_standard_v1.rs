@@ -1,10 +1,12 @@
-use noctis_mcp_gw::helpers::auth::CallerContext;
+use noctis_mcp_gw::helpers::audit_verify::verify_audit_chain;
+use noctis_mcp_gw::helpers::auth::{CallerContext, MonitorCaller, MonitorRole};
 use noctis_mcp_gw::mcp::protocol::JsonRpcRequest;
 use noctis_mcp_gw::mcp::registry::AppContext;
 use noctis_mcp_gw::mcp::server::handle_request;
-use noctis_mcp_gw::memory::lint::lint_memories;
+use noctis_mcp_gw::memory::lint::{detect_secret_pattern, lint_memories};
 use noctis_mcp_gw::memory::schema::SCHEMA_VERSION;
 use noctis_mcp_gw::memory::store::MemoryStore;
+use noctis_mcp_gw::monitor::updater::apply_update;
 use noctis_mcp_gw::policy::Policy;
 use noctis_mcp_gw::tools::build_registry;
 use serde_json::{Value, json};
@@ -142,6 +144,88 @@ async fn standard_v1_runtime_guards_supersedes_keys_recall_and_project_details()
     let reopened = MemoryStore::new(dir.join("mem.db"));
     let err = reopened.recall(Some("p1"), None, None, 5).unwrap_err();
     assert!(err.contains("lebih baru dari binary ini"), "{err}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn standard_v1_secret_guard_blocks_custom_and_cloud_tokens_without_false_positives() {
+    let blocked = [
+        "kunci Mid-server-AbCdEf1234567890",
+        "sandbox SB-Mid-server-9988776655",
+        "tunnel eyJhIjoiMTIzNDU2Nzg5MCJ9",
+        "gitlab glpat-abcdef1234567890",
+        "radius_secret=SuperRahasiaRadius99",
+        "shared_secret=\"MyProdSharedSecret123\"",
+        "cf_tunnel_token=AbCdEfGhIjKlMnOpQrSt",
+        "aws AKIAIOSFODNN7EXAMPLE",
+        "google AIzaSyD-1234567890abcdefGHIJKLMN0123456",
+    ];
+    for sample in blocked {
+        assert!(
+            detect_secret_pattern(sample).is_some(),
+            "pola secret harus diblokir: {sample}"
+        );
+    }
+
+    let allowed = [
+        "radius_secret=<GANTI_SECRET_RADIUS>",
+        "Authorization: Bearer <TOKEN_CONTOH>",
+        "Ringkasan arsitektur v0.8.3: hash-chain audit.jsonl + fail-closed CSPRNG",
+    ];
+    for sample in allowed {
+        assert!(
+            detect_secret_pattern(sample).is_none(),
+            "teks aman tidak boleh kena false-positive: {sample}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn standard_v1_same_agent_cas_and_updater_fail_closed_and_audit_chain() {
+    let dir = std::env::temp_dir().join(format!("noctis_std_v1_extra_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let audit_path = dir.join("audit.jsonl");
+    let ctx = AppContext::new(Policy {
+        memory_db: dir.join("mem.db"),
+        audit_log: Some(audit_path.clone()),
+        update_enabled: true,
+        update_public_key_hex: None,
+        ..Policy::default()
+    });
+    let agy = CallerContext::local_stdio("agy-main");
+
+    // 1. Strict CAS berlaku juga untuk agen yang sama
+    let (err, txt) = call_tool(&ctx, &agy, "mem_write", json!({
+        "project": "p2", "key": "deploy-plan", "content": "v1", "source": "docs/STANDARD.md"
+    })).await;
+    assert!(!err, "{txt}");
+    let (err, txt) = call_tool(&ctx, &agy, "mem_write", json!({
+        "project": "p2", "key": "deploy-plan", "content": "v2 lupa cas", "source": "docs/STANDARD.md"
+    })).await;
+    assert!(err && txt.contains("409 CAS_CONFLICT"), "{txt}");
+    let (err, txt) = call_tool(&ctx, &agy, "mem_write", json!({
+        "project": "p2", "key": "deploy-plan", "content": "v2 sadar cas",
+        "source": "docs/STANDARD.md", "expected_version": 1
+    })).await;
+    assert!(!err, "{txt}");
+
+    // 2. Self-update fail-closed saat update_enabled=true tetapi update_public_key_hex kosong
+    let admin = MonitorCaller {
+        agent_id: "ops-admin".into(),
+        role: MonitorRole::Admin,
+        allowed_projects: vec!["*".into()],
+    };
+    let upd_err = apply_update(&ctx, &admin).await.unwrap_err();
+    assert!(upd_err.contains("update_public_key_hex"), "{upd_err}");
+
+    // 3. Rantai hash audit.jsonl terverifikasi utuh setelah panggilan MCP & deteksi tamper
+    let rep = verify_audit_chain(Some(&audit_path)).unwrap();
+    assert!(rep.ok && rep.chained_entries >= 3 && rep.starts_at_genesis, "{rep:?}");
+    let raw = std::fs::read_to_string(&audit_path).unwrap();
+    std::fs::write(&audit_path, raw.replacen("deploy-plan", "deploy-xlan", 1)).unwrap();
+    let bad = verify_audit_chain(Some(&audit_path)).unwrap();
+    assert!(!bad.ok);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

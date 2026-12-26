@@ -79,7 +79,8 @@ pub async fn read_http_request(
 
     let method = parsed.method.unwrap_or("").to_string();
     let path = parsed.path.unwrap_or("/").to_string();
-    let mut content_len: usize = 0;
+    let mut content_len: Option<usize> = None;
+    let mut has_transfer_encoding = false;
     let mut is_chunked = false;
     let mut auth_header: Option<String> = None;
     let mut cookie_header: Option<String> = None;
@@ -93,9 +94,24 @@ pub async fn read_http_request(
         };
         let val = val.trim();
         if h.name.eq_ignore_ascii_case("content-length") {
-            content_len = val.parse().unwrap_or(0);
+            let Ok(parsed_len) = val.parse::<usize>() else {
+                let _ = send_json(stream, 400, "Bad Request", r#"{"error":"Content-Length tidak valid"}"#).await;
+                return Ok(None);
+            };
+            if let Some(prev) = content_len && prev != parsed_len {
+                let _ = send_json(stream, 400, "Bad Request", r#"{"error":"Content-Length ganda tidak konsisten"}"#).await;
+                return Ok(None);
+            }
+            content_len = Some(parsed_len);
         } else if h.name.eq_ignore_ascii_case("transfer-encoding") {
-            is_chunked = val.to_ascii_lowercase().contains("chunked");
+            has_transfer_encoding = true;
+            let low = val.to_ascii_lowercase();
+            if low == "chunked" {
+                is_chunked = true;
+            } else {
+                let _ = send_json(stream, 400, "Bad Request", r#"{"error":"Transfer-Encoding tidak didukung"}"#).await;
+                return Ok(None);
+            }
         } else if h.name.eq_ignore_ascii_case("authorization") {
             auth_header = Some(val.to_string());
         } else if h.name.eq_ignore_ascii_case("cookie") {
@@ -109,6 +125,17 @@ pub async fn read_http_request(
         }
     }
 
+    if has_transfer_encoding && content_len.is_some() {
+        let _ = send_json(
+            stream,
+            400,
+            "Bad Request",
+            r#"{"error":"kombinasi Transfer-Encoding dan Content-Length ditolak"}"#,
+        )
+        .await;
+        return Ok(None);
+    }
+
     let mut raw_body = buf[header_end..].to_vec();
     let body = if is_chunked {
         match read_chunked_body(stream, &mut raw_body).await {
@@ -119,6 +146,7 @@ pub async fn read_http_request(
             }
         }
     } else {
+        let content_len = content_len.unwrap_or(0);
         if content_len > MAX_BODY_BYTES {
             let _ = send_json(
                 stream,
@@ -141,6 +169,16 @@ pub async fn read_http_request(
         })
         .await
         .map_err(|_| "timeout baca body HTTP".to_string())??;
+        if raw_body.len() < content_len {
+            let _ = send_json(
+                stream,
+                400,
+                "Bad Request",
+                r#"{"error":"body terpotong sebelum memenuhi Content-Length"}"#,
+            )
+            .await;
+            return Ok(None);
+        }
         raw_body.truncate(content_len);
         raw_body
     };

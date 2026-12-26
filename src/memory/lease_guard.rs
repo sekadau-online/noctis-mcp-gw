@@ -1,5 +1,5 @@
 use crate::helpers::auth::sha256_hex;
-use crate::helpers::entropy::random_hex_with_domain;
+use crate::helpers::entropy::random_hex;
 pub use crate::memory::lease_verify::{verify_lease_tx, verify_no_active_claim_tx};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -85,11 +85,10 @@ pub fn sqlite_now_secs(c: &Connection) -> Result<i64, String> {
     Ok(effective)
 }
 
-/// Terbitkan `lease_token` berformat `lt-<epoch>-<24hex>` menggunakan OS CSPRNG.
-pub fn mint_lease_token(project: &str, resource: &str, owner: &str, epoch: i64) -> String {
-    let domain = format!("lease:{project}:{resource}:{owner}:{epoch}");
-    let nonce = random_hex_with_domain(12, &domain);
-    format!("lt-{epoch}-{nonce}")
+/// Terbitkan `lease_token` berformat `lt-<epoch>-<24hex>` menggunakan OS CSPRNG (fail-closed).
+pub fn mint_lease_token(epoch: i64) -> Result<String, String> {
+    let nonce = random_hex(12)?;
+    Ok(format!("lt-{epoch}-{nonce}"))
 }
 
 /// Ekstrak `lease_epoch` monotonic dari `lease_token` berformat `lt-<epoch>-<hex>`.
