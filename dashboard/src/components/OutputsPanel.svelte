@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, fmtBytes, fmtDateTime } from '../lib/api';
   import type { OutputItem } from '../lib/types';
+  import Pagination from './Pagination.svelte';
 
   interface Props {
     project: string;
@@ -12,12 +13,19 @@
   let loading = $state(false);
   let preview = $state<OutputItem | null>(null);
   let textPreview = $state('');
+  let page = $state(1);
+  let pageSize = $state(12);
+
+  let totalPages = $derived(Math.max(1, Math.ceil(files.length / pageSize)));
+  let currentPage = $derived(Math.min(page, totalPages));
+  let pagedFiles = $derived(files.slice((currentPage - 1) * pageSize, currentPage * pageSize));
 
   async function load() {
     loading = true;
     try {
       const res = await api.outputs(project || undefined);
       files = res.files;
+      page = 1;
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal memuat daftar output');
     } finally {
@@ -67,10 +75,10 @@
         </tr>
       </thead>
       <tbody>
-        {#if files.length === 0}
+        {#if pagedFiles.length === 0}
           <tr><td colspan="5" class="muted" style="text-align: center; padding: 20px">Belum ada berkas output QA/dokumen.</td></tr>
         {:else}
-          {#each files as f}
+          {#each pagedFiles as f}
             <tr class="clickable" onclick={() => openPreview(f)}>
               <td class="mono">{f.project}</td>
               <td class="mono"><strong>{f.path}</strong></td>
@@ -83,6 +91,18 @@
       </tbody>
     </table>
   </div>
+
+  <Pagination
+    total={files.length}
+    page={currentPage}
+    {pageSize}
+    pageSizes={[10, 12, 25, 50]}
+    onPageChange={(p) => (page = p)}
+    onPageSizeChange={(sz) => {
+      pageSize = sz;
+      page = 1;
+    }}
+  />
 </div>
 
 {#if preview}

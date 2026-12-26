@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, fmtDateTime } from '../lib/api';
   import type { MemoryRecord } from '../lib/types';
+  import Pagination from './Pagination.svelte';
 
   interface Props {
     project: string;
@@ -16,6 +17,12 @@
   let records = $state<MemoryRecord[]>([]);
   let loading = $state(false);
   let showForm = $state(false);
+  let page = $state(1);
+  let pageSize = $state(10);
+
+  let totalPages = $derived(Math.max(1, Math.ceil(records.length / pageSize)));
+  let currentPage = $derived(Math.min(page, totalPages));
+  let pagedRecords = $derived(records.slice((currentPage - 1) * pageSize, currentPage * pageSize));
 
   let fProject = $state('');
   let fKey = $state('');
@@ -29,6 +36,7 @@
     try {
       const res = await api.memories(query, project, kind);
       records = res.records;
+      page = 1;
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal memuat memori');
     } finally {
@@ -167,10 +175,10 @@
   {/if}
 
   <div class="stack" style="gap: 8px">
-    {#if records.length === 0}
+    {#if pagedRecords.length === 0}
       <div class="muted" style="text-align: center; padding: 20px">Tidak ada memori ditemukan.</div>
     {:else}
-      {#each records as r}
+      {#each pagedRecords as r}
         <div class="mem-item">
           <div class="between">
             <div class="row">
@@ -196,6 +204,18 @@
       {/each}
     {/if}
   </div>
+
+  <Pagination
+    total={records.length}
+    page={currentPage}
+    {pageSize}
+    pageSizes={[5, 10, 20, 30]}
+    onPageChange={(p) => (page = p)}
+    onPageSizeChange={(sz) => {
+      pageSize = sz;
+      page = 1;
+    }}
+  />
 </div>
 
 <style>

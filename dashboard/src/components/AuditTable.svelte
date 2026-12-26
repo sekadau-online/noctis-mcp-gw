@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fmtBytes, fmtDateTime, fmtTime } from '../lib/api';
   import type { AuditEvent } from '../lib/types';
+  import Pagination from './Pagination.svelte';
 
   interface Props {
     events: AuditEvent[];
@@ -12,6 +13,9 @@
 
   let search = $state('');
   let selected = $state<AuditEvent | null>(null);
+  let page = $state(1);
+  let fullPageSize = $state(15);
+  let pageSize = $derived(compact ? 8 : fullPageSize);
 
   let visible = $derived.by(() => {
     const q = search.trim().toLowerCase();
@@ -23,6 +27,15 @@
         (e.project ?? '').toLowerCase().includes(q) ||
         e.summary.toLowerCase().includes(q),
     );
+  });
+
+  let totalPages = $derived(Math.max(1, Math.ceil(visible.length / pageSize)));
+  let currentPage = $derived(Math.min(page, totalPages));
+  let paged = $derived(visible.slice((currentPage - 1) * pageSize, currentPage * pageSize));
+
+  $effect(() => {
+    void search;
+    page = 1;
   });
 
   function downloadBlob(name: string, content: string, mime: string) {
@@ -77,10 +90,10 @@
 
   {#if compact}
     <div class="stream-list">
-      {#if visible.length === 0}
+      {#if paged.length === 0}
         <div class="muted" style="text-align: center; padding: 36px 12px">Belum ada event audit.</div>
       {:else}
-        {#each visible as ev}
+        {#each paged as ev}
           <button type="button" class={['ev-item', !ev.ok && 'is-err']} onclick={() => (selected = ev)}>
             <div class="between" style="gap: 6px">
               <div class="row" style="gap: 6px; min-width: 0">
@@ -117,10 +130,10 @@
           </tr>
         </thead>
         <tbody>
-          {#if visible.length === 0}
+          {#if paged.length === 0}
             <tr><td colspan="8" class="muted" style="text-align: center; padding: 24px">Belum ada event audit.</td></tr>
           {:else}
-            {#each visible as ev}
+            {#each paged as ev}
               <tr class="clickable" onclick={() => (selected = ev)}>
                 <td class="mono muted">{fmtTime(ev.ts_ms)}</td>
                 <td><span class={`badge ${ev.ok ? 'badge-ok' : 'badge-err'}`}>{ev.ok ? 'OK' : 'ERR'}</span></td>
@@ -138,10 +151,10 @@
     </div>
 
     <div class="mobile-cards">
-      {#if visible.length === 0}
+      {#if paged.length === 0}
         <div class="muted" style="text-align: center; padding: 24px">Belum ada event audit.</div>
       {:else}
-        {#each visible as ev}
+        {#each paged as ev}
           <button type="button" class={['ev-item', !ev.ok && 'is-err']} onclick={() => (selected = ev)}>
             <div class="between">
               <div class="row" style="gap: 6px">
@@ -157,6 +170,19 @@
       {/if}
     </div>
   {/if}
+
+  <Pagination
+    total={visible.length}
+    page={currentPage}
+    {pageSize}
+    pageSizes={[10, 15, 25, 50]}
+    {compact}
+    onPageChange={(p) => (page = p)}
+    onPageSizeChange={(sz) => {
+      fullPageSize = sz;
+      page = 1;
+    }}
+  />
 </div>
 
 {#if selected}
