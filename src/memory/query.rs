@@ -1,5 +1,6 @@
 use crate::memory::lease_guard::sqlite_now_secs;
-use crate::memory::schema::{MemoryRecord, MemoryStats, normalize_kind};
+pub use crate::memory::maintenance::{purge_expired_db, read_stats, vacuum_db};
+use crate::memory::schema::{MemoryRecord, normalize_kind};
 use rusqlite::{Connection, Row, params};
 
 /// Pecah query bebas menjadi token aman untuk FTS5 (tahan `-`, `/`, `:`, tanda kutip).
@@ -33,7 +34,10 @@ pub fn recall_rows(
     query: Option<&str>,
     limit: usize,
 ) -> Result<Vec<MemoryRecord>, String> {
-    let proj = project.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let proj = project
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let knd = match kind.map(str::trim).filter(|s| !s.is_empty()) {
         Some(k) => Some(normalize_kind(k)?),
         None => None,
@@ -98,58 +102,63 @@ fn run_fts_query(
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
-/// Baca statistik ringkas jumlah entri aktif/arsip, claim aktif, & daftar proyek.
-pub fn read_stats(c: &Connection) -> Result<MemoryStats, String> {
-    let now = sqlite_now_secs(c)?;
-    let active: usize = c
-        .query_row("SELECT COUNT(*) FROM memories WHERE status='active'", [], |r| r.get(0))
-        .unwrap_or(0);
-    let archived: usize = c
-        .query_row("SELECT COUNT(*) FROM memories WHERE status='archived'", [], |r| r.get(0))
-        .unwrap_or(0);
-    let active_claims: usize = c
-        .query_row(
-            "SELECT COUNT(*) FROM claims WHERE expires_at > ?1 AND (max_expires_at <= 0 OR max_expires_at > ?1)",
-            params![now],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-    let mut stmt = c
-        .prepare("SELECT DISTINCT project FROM memories WHERE status='active' ORDER BY project")
-        .map_err(|e| e.to_string())?;
-    let projects = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?
-        .flatten()
+/// Ambil memori aktif secara presisi berdasarkan daftar `keys` (tanpa tebakan FTS5).
+pub fn recall_by_keys(
+    c: &Connection,
+    project: Option<&str>,
+    kind: Option<&str>,
+    keys: &[String],
+    limit: usize,
+) -> Result<Vec<MemoryRecord>, String> {
+    let proj = project
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let knd = match kind.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(k) => Some(normalize_kind(k)?),
+        None => None,
+    };
+    let clean_keys: Vec<String> = keys
+        .iter()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .take(30)
         .collect();
-    Ok(MemoryStats { active, archived, active_claims, projects })
-}
-
-/// Bersihkan memori & claim kadaluwarsa secara ringan tanpa `VACUUM` penuh (cocok untuk background task).
-pub fn purge_expired_db(c: &Connection) -> Result<(usize, usize), String> {
+    if clean_keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lim = limit.clamp(1, 30);
     let now = sqlite_now_secs(c)?;
-    let expired_mem = c
-        .execute(
-            "DELETE FROM memories WHERE expires_at IS NOT NULL AND expires_at <= ?1",
-            params![now],
+    let mut stmt = c
+        .prepare(
+            "SELECT project, key, kind, content, source, status, version, updated_by, updated_at, expires_at
+             FROM memories
+             WHERE status = 'active'
+               AND (expires_at IS NULL OR expires_at > ?1)
+               AND (?2 IS NULL OR project = ?2)
+               AND (?3 IS NULL OR kind = ?3)
+               AND key = ?4
+             ORDER BY updated_at DESC",
         )
-        .map_err(|e| format!("gagal bersihkan memori kadaluwarsa: {e}"))?;
-    let expired_claims = c
-        .execute(
-            "DELETE FROM claims WHERE expires_at <= ?1 OR (max_expires_at > 0 AND max_expires_at <= ?1)",
-            params![now],
-        )
-        .map_err(|e| format!("gagal bersihkan claim kadaluwarsa: {e}"))?;
-    let _ = c.execute_batch("PRAGMA optimize;");
-    Ok((expired_mem, expired_claims))
-}
+        .map_err(|e| format!("gagal prepare recall_by_keys: {e}"))?;
 
-/// Bersihkan memori & claim kadaluwarsa lalu padatkan berkas SQLite (`VACUUM`).
-pub fn vacuum_db(c: &Connection) -> Result<(usize, usize), String> {
-    let (expired_mem, expired_claims) = purge_expired_db(c)?;
-    c.execute_batch("VACUUM;")
-        .map_err(|e| format!("gagal vacuum SQLite: {e}"))?;
-    Ok((expired_mem, expired_claims))
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for k in clean_keys {
+        if out.len() >= lim || !seen.insert(k.clone()) {
+            continue;
+        }
+        let rows = stmt
+            .query_map(params![now, proj, knd, k], row_to_record)
+            .map_err(|e| format!("gagal eksekusi recall_by_keys: {e}"))?;
+        for r in rows {
+            if out.len() >= lim {
+                break;
+            }
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+    }
+    Ok(out)
 }
 
 pub fn row_to_record(r: &Row<'_>) -> rusqlite::Result<MemoryRecord> {
@@ -175,6 +184,9 @@ mod tests {
     fn prefers_and_query_before_or_fallback() {
         let (strict, fb) = build_fts_queries("chart overlay-MA20").unwrap();
         assert_eq!(strict, "\"chart\"* AND \"overlay\"* AND \"MA20\"*");
-        assert_eq!(fb.as_deref(), Some("\"chart\"* OR \"overlay\"* OR \"MA20\"*"));
+        assert_eq!(
+            fb.as_deref(),
+            Some("\"chart\"* OR \"overlay\"* OR \"MA20\"*")
+        );
     }
 }

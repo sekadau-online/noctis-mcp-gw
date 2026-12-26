@@ -1,9 +1,16 @@
+pub mod cas;
 pub mod claim_ops;
 pub mod claim_preempt;
 pub mod claim_recovery;
 pub mod claim_renew;
+pub mod claim_tx;
 pub mod claims;
 pub mod lease_guard;
+pub mod lease_verify;
+pub mod lint;
+pub mod lint_audit;
+pub mod maintenance;
+pub mod migrations;
 pub mod portability;
 pub mod query;
 pub mod schema;

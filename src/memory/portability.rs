@@ -152,6 +152,8 @@ mod tests {
                 source: "README".into(),
                 updated_by: "agent-a".into(),
                 expected_version: None,
+                force: false,
+                supersedes: Vec::new(),
                 ttl_secs: None,
                 lease_guard: None,
                 require_lease: false,

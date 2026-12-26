@@ -153,9 +153,47 @@ async fn setup_mode_rejects_non_loopback_and_supports_code_and_admin_retrigger()
     let (code, _, _) = send_req(&addr, "POST", "/api/monitor/setup/mcp-tokens/delete", &[("Cookie", &cookie)], &json!({"agent_id":"ci-agent"}).to_string()).await;
     assert_eq!(code, 200);
 
-    // Webhook alert config + live delivery ke mock localhost listener
+    // Token terlalu pendek (< 16 karakter) wajib ditolak
+    let weak_tok = json!({
+        "agent_id": "weak-viewer",
+        "token": "short123",
+        "role": "read"
+    }).to_string();
+    let (code, _, _) = send_req(&addr, "POST", "/api/monitor/setup/tokens/add", &[("Cookie", &cookie)], &weak_tok).await;
+    assert_eq!(code, 400, "token < 16 karakter wajib ditolak");
+
+    // Injeksi bind_addr pada service install wajib ditolak
+    let bad_bind = json!({
+        "bind_addr": "127.0.0.1:8788\nExecStartPost=/bin/sh"
+    }).to_string();
+    let (code, _, _) = send_req(&addr, "POST", "/api/monitor/service/install", &[("Cookie", &cookie)], &bad_bind).await;
+    assert_eq!(code, 400, "bind_addr mengandung newline wajib ditolak");
+
+    // Webhook SSRF (IP metadata & localhost default tanpa opt-in) wajib ditolak
+    let ssrf_meta = json!({
+        "webhook_url": "https://169.254.169.254/latest/meta-data/",
+        "error_threshold": 3
+    }).to_string();
+    let (code, _, _) = send_req(&addr, "POST", "/api/monitor/alerts/config", &[("Cookie", &cookie)], &ssrf_meta).await;
+    assert_eq!(code, 400, "webhook ke IP metadata 169.254.169.254 wajib ditolak");
+
+    // Webhook alert config + live delivery ke mock localhost listener (saat opt-in allow_local_webhook)
     let hook_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let hook_addr = hook_listener.local_addr().unwrap().to_string();
+    let alert_cfg = json!({
+        "webhook_url": format!("http://{hook_addr}/hook"),
+        "error_threshold": 3
+    }).to_string();
+    let (code, _, _) = send_req(&addr, "POST", "/api/monitor/alerts/config", &[("Cookie", &cookie)], &alert_cfg).await;
+    assert_eq!(code, 400, "webhook localhost default tanpa allow_local_webhook wajib ditolak");
+
+    // Aktifkan allow_local_webhook secara eksplisit di policy lalu reload via toggle
+    let mut pol_json: Value = serde_json::from_str(&std::fs::read_to_string(&policy_path).unwrap()).unwrap();
+    pol_json["allow_local_webhook"] = json!(true);
+    std::fs::write(&policy_path, serde_json::to_string_pretty(&pol_json).unwrap()).unwrap();
+    let (code, _, _) = send_req(&addr, "POST", "/api/monitor/setup/update-toggle", &[("Cookie", &cookie)], &json!({"enabled":false}).to_string()).await;
+    assert_eq!(code, 200);
+
     let hook_task = tokio::spawn(async move {
         let (mut s, _) = hook_listener.accept().await.unwrap();
         let mut req_buf = [0u8; 2048];
@@ -163,10 +201,6 @@ async fn setup_mode_rejects_non_loopback_and_supports_code_and_admin_retrigger()
         let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
         String::from_utf8_lossy(&req_buf[..n]).to_string()
     });
-    let alert_cfg = json!({
-        "webhook_url": format!("http://{hook_addr}/hook"),
-        "error_threshold": 3
-    }).to_string();
     let (code, _, _) = send_req(&addr, "POST", "/api/monitor/alerts/config", &[("Cookie", &cookie)], &alert_cfg).await;
     assert_eq!(code, 200);
     let (code, _, _) = send_req(&addr, "POST", "/api/monitor/alerts/test", &[("Cookie", &cookie)], "").await;

@@ -1,4 +1,6 @@
 pub mod coord_claim;
+pub mod coord_claim_ops;
+pub mod coord_claim_preempt;
 pub mod doc_render;
 pub mod gw_status;
 pub mod mem_recall;

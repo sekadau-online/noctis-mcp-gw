@@ -80,13 +80,13 @@ async fn fencing_epoch_monotonic_and_writer_guards_on_mem_write_and_write_atomic
 
     // 3. mem_write tanpa lease_token ditolak 409 CAS_CONFLICT saat resource sedang di-claim
     let (err, txt) = call_tool(&ctx, &agent_b, "mem_write", json!({
-        "project": "p1", "key": "spec", "content": "timpa tanpa token"
+        "project": "p1", "key": "spec", "content": "timpa tanpa token", "source": "test"
     })).await;
     assert!(err && txt.contains("409 CAS_CONFLICT"), "harus tolak tulis tanpa token: {txt}");
 
     // 4. mem_write dengan (resource, lease_token) valid berhasil
     let (err, txt) = call_tool(&ctx, &agent_a, "mem_write", json!({
-        "project": "p1", "key": "spec", "content": "versi valid", "resource": "spec", "lease_token": tok_a
+        "project": "p1", "key": "spec", "content": "versi valid", "source": "test", "resource": "spec", "lease_token": tok_a
     })).await;
     assert!(!err, "mem_write dengan token valid harus sukses: {txt}");
 
@@ -111,7 +111,7 @@ async fn fencing_epoch_monotonic_and_writer_guards_on_mem_write_and_write_atomic
 
     // 7. Token lama agent-a langsung ditolak 409 CAS_CONFLICT di mem_write & write_atomic_fenced!
     let (err, txt) = call_tool(&ctx, &agent_a, "mem_write", json!({
-        "project": "p1", "key": "spec", "content": "zombie write", "resource": "spec", "lease_token": tok_a
+        "project": "p1", "key": "spec", "content": "zombie write", "source": "test", "force": true, "resource": "spec", "lease_token": tok_a
     })).await;
     assert!(err && txt.contains("409 CAS_CONFLICT"), "stale mem_write wajib 409 CAS_CONFLICT: {txt}");
 
@@ -138,7 +138,7 @@ async fn fencing_epoch_monotonic_and_writer_guards_on_mem_write_and_write_atomic
         ..Policy::default()
     });
     let (err, txt) = call_tool(&strict_ctx, &agent_a, "mem_write", json!({
-        "project": "p1", "key": "unclaimed", "content": "tanpa lease"
+        "project": "p1", "key": "unclaimed", "content": "tanpa lease", "source": "test"
     })).await;
     assert!(err && txt.contains("409 CAS_CONFLICT"), "mode ketat wajib tolak tanpa lease: {txt}");
 
@@ -329,7 +329,7 @@ async fn monitor_drain_blocks_renew_and_returns_409_on_cas_conflict() {
 
     // Monitor CAS mismatch -> HTTP 409 Conflict
     let (code, body) = send_mon(&addr, "POST", "/api/monitor/memories/upsert", tok_admin,
-        &json!({ "project": "p1", "key": "k1", "kind": "fact", "content": "v1", "expected_version": 99 }).to_string(),
+        &json!({ "project": "p1", "key": "k1", "kind": "fact", "content": "v1", "source": "test", "expected_version": 99 }).to_string(),
     ).await;
     assert_eq!(code, 409, "CAS mismatch wajib HTTP 409: {body}");
 
@@ -392,7 +392,7 @@ async fn cross_project_deadlock_order_and_policy_require_progress_heartbeat() {
 
     // Token lama dari lock yang di-auto-release langsung tertolak 409 CAS_CONFLICT
     let (err, txt) = call_tool(&ctx, &agent, "mem_write", json!({
-        "project": "proj-b", "key": "k1", "content": "stale", "resource": "file-a", "lease_token": tok_b
+        "project": "proj-b", "key": "k1", "content": "stale", "source": "test", "resource": "file-a", "lease_token": tok_b
     })).await;
     assert!(err && txt.contains("409 CAS_CONFLICT"), "{txt}");
 
@@ -438,6 +438,7 @@ async fn concurrent_multi_agent_acquire_and_fenced_writes_stress() {
             };
             let (err, txt) = call_tool(&c, &caller, "mem_write", json!({
                 "project": "p1", "key": "shared", "content": format!("epoch-{ep}"),
+                "source": "stress-test", "force": true,
                 "resource": "r1", "lease_token": tok
             })).await;
             assert!(!err, "fenced mem_write gagal: {txt}");
@@ -515,7 +516,7 @@ async fn reclaim_own_session_release_check_claims_and_memory_budget_safety() {
 
     // 4. Token lama sesi 1 langsung tertolak 409 CAS_CONFLICT (fencing tetap utuh!)
     let (err, txt) = call_tool(&ctx, &sess1, "mem_write", json!({
-        "project": "p1", "key": "k1", "content": "zombie write",
+        "project": "p1", "key": "k1", "content": "zombie write", "source": "test",
         "resource": "file:src/app.rs", "lease_token": tok1
     })).await;
     assert!(err && txt.contains("409 CAS_CONFLICT"), "{txt}");
@@ -531,7 +532,7 @@ async fn reclaim_own_session_release_check_claims_and_memory_budget_safety() {
     let released = ctx.memory.claim_release_by_session("agy-main", "http:sess-2").unwrap();
     assert_eq!(released, vec![("p1".to_string(), "file:src/app.rs".to_string())]);
     let (err, txt) = call_tool(&ctx, &sess2, "mem_write", json!({
-        "project": "p1", "key": "k1", "content": "after session close",
+        "project": "p1", "key": "k1", "content": "after session close", "source": "test",
         "resource": "file:src/app.rs", "lease_token": tok2
     })).await;
     assert!(err && txt.contains("409 CAS_CONFLICT"), "{txt}");
@@ -540,6 +541,7 @@ async fn reclaim_own_session_release_check_claims_and_memory_budget_safety() {
     for i in 0..6 {
         let (err, txt) = call_tool(&ctx, &sess2, "mem_write", json!({
             "project": "p1", "key": format!("cp-{i}"), "kind": "checkpoint",
+            "source": "test",
             "content": format!("checkpoint detail {i} {}", "x".repeat(260))
         })).await;
         assert!(!err, "{txt}");
@@ -547,7 +549,7 @@ async fn reclaim_own_session_release_check_claims_and_memory_budget_safety() {
         assert!(saved["record"]["expires_at"].as_i64().is_some(), "checkpoint wajib dapat TTL default");
     }
     let (err, txt) = call_tool(&ctx, &sess2, "mem_recall", json!({
-        "project": "p1", "kind": "checkpoint", "limit": 6
+        "project": "p1", "kind": "checkpoint", "limit": 6, "summary_only": false
     })).await;
     assert!(!err, "{txt}");
     let recalled: Value = serde_json::from_str(&txt).expect("output mem_recall harus selalu JSON valid");

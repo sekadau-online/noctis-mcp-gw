@@ -167,7 +167,7 @@ async fn monitor_enforces_auth_cookies_project_scope_and_admin_roles() {
         "POST",
         "/api/monitor/memories/upsert",
         &[("Authorization", &bearer)],
-        &json!({ "project": "proj-1", "key": "k1", "kind": "decision", "content": "ok" }).to_string(),
+        &json!({ "project": "proj-1", "key": "k1", "kind": "decision", "content": "ok", "source": "monitor-test" }).to_string(),
     )
     .await;
     assert_eq!(code, 200);
@@ -175,6 +175,42 @@ async fn monitor_enforces_auth_cookies_project_scope_and_admin_roles() {
     let (code, _, body) = send_req(&addr, "POST", "/api/monitor/update/apply", &[("Authorization", &bearer)], "").await;
     assert_eq!(code, 400);
     assert!(body.contains("update_enabled"));
+
+    // 8. Request dengan > 48 header (mis. 60 header dari reverse proxy) wajib tetap diterima (batas 96)
+    let many_hdrs: Vec<(String, String)> = (0..60)
+        .map(|i| (format!("X-Proxy-Hdr-{i}"), format!("v{i}")))
+        .collect();
+    let mut hdr_refs: Vec<(&str, &str)> = many_hdrs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    hdr_refs.push(("Authorization", &bearer));
+    let (code, _, _) = send_req(&addr, "GET", "/api/monitor/me", &hdr_refs, "").await;
+    assert_eq!(code, 200, "60 header HTTP harus diterima (MAX_HEADERS = 96)");
+
+    // 9. Rate limiter login ketat per IP: percobaan ke-9 harus kena 429 Too Many Requests
+    // (1 login berhasil sebelumnya sudah memakai 1 slot dari 8)
+    for _ in 0..7 {
+        let (code, _, _) = send_req(
+            &addr,
+            "POST",
+            "/monitor/login",
+            &[],
+            &json!({ "token": "wrong-token-attempt" }).to_string(),
+        )
+        .await;
+        assert_eq!(code, 401);
+    }
+    let (code, hdrs, _) = send_req(
+        &addr,
+        "POST",
+        "/monitor/login",
+        &[],
+        &json!({ "token": "wrong-token-attempt" }).to_string(),
+    )
+    .await;
+    assert_eq!(code, 429, "percobaan login ke-9 per IP harus kena 429");
+    assert!(hdrs.contains("Retry-After:"));
 
     srv.abort();
     let _ = std::fs::remove_dir_all(&base);

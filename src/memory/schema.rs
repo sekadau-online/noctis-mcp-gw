@@ -1,6 +1,9 @@
 use crate::memory::lease_guard::LeaseGuard;
-use rusqlite::Connection;
+pub use crate::memory::migrations::{INIT_SQL, check_schema_version, migrate_schema};
 use serde::{Deserialize, Serialize};
+
+/// Versi skema SQLite saat ini (`PRAGMA user_version`); mencegah binary lama merusak DB versi lebih baru.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Jenis memori terstruktur untuk memisahkan keputusan, fakta, bugfix, checkpoint, & preferensi.
 pub const VALID_KINDS: &[&str] = &["decision", "fact", "bugfix", "checkpoint", "preference"];
@@ -10,7 +13,9 @@ pub fn normalize_kind(raw: &str) -> Result<String, String> {
     if VALID_KINDS.contains(&k.as_str()) {
         Ok(k)
     } else {
-        Err(format!("kind '{raw}' tidak valid; pilih salah satu dari {VALID_KINDS:?}"))
+        Err(format!(
+            "kind '{raw}' tidak valid; pilih salah satu dari {VALID_KINDS:?}"
+        ))
     }
 }
 
@@ -30,7 +35,7 @@ pub struct MemoryRecord {
     pub expires_at: Option<i64>,
 }
 
-/// Input untuk simpan/perbarui (`upsert`) memori konteks dengan optimistic concurrency check.
+/// Input untuk simpan/perbarui (`upsert`) memori konteks dengan strict CAS & fencing lease guard.
 #[derive(Debug, Clone)]
 pub struct UpsertMemory {
     pub project: String,
@@ -40,11 +45,10 @@ pub struct UpsertMemory {
     pub source: String,
     pub updated_by: String,
     pub expected_version: Option<i64>,
-    /// Opsional masa berlaku detik (ideal untuk `checkpoint` sementara agar DB tetap bersih).
+    pub force: bool,
+    pub supersedes: Vec<String>,
     pub ttl_secs: Option<u64>,
-    /// Fencing guard opsional `(resource, lease_token)` untuk mencegah stale write (409 CAS_CONFLICT).
     pub lease_guard: Option<LeaseGuard>,
-    /// Jika true, mutasi wajib membawa `lease_guard` yang valid.
     pub require_lease: bool,
 }
 
@@ -78,6 +82,14 @@ pub struct ClaimRecord {
     pub server_now: i64,
 }
 
+/// Ringkasan per proyek aktif (jumlah entri & timestamp pembaruan terakhir).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    pub project: String,
+    pub active: usize,
+    pub last_updated_at: i64,
+}
+
 /// Statistik ringkas basis data memori & koordinasi untuk `gw_status`.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct MemoryStats {
@@ -85,6 +97,8 @@ pub struct MemoryStats {
     pub archived: usize,
     pub active_claims: usize,
     pub projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_details: Vec<ProjectSummary>,
 }
 
 /// Format portabel untuk `--export` dan `--import` antar mesin/proyek.
@@ -94,145 +108,4 @@ pub struct ExportBundle {
     pub exported_at: i64,
     pub project_filter: Option<String>,
     pub records: Vec<MemoryRecord>,
-}
-
-/// Skema SQLite WAL + FTS5 + tabel `claims` koordinasi multi-agent.
-pub const INIT_SQL: &str = r#"
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA busy_timeout = 3000;
-
-CREATE TABLE IF NOT EXISTS memories (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    project    TEXT NOT NULL,
-    key        TEXT NOT NULL,
-    kind       TEXT NOT NULL,
-    content    TEXT NOT NULL,
-    source     TEXT NOT NULL DEFAULT '',
-    status     TEXT NOT NULL DEFAULT 'active',
-    version    INTEGER NOT NULL DEFAULT 1,
-    updated_by TEXT NOT NULL DEFAULT '',
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    expires_at INTEGER,
-    UNIQUE(project, key)
-);
-
-CREATE INDEX IF NOT EXISTS idx_memories_proj_status_upd
-    ON memories(project, status, updated_at DESC);
-
-CREATE TABLE IF NOT EXISTS claims (
-    project           TEXT NOT NULL,
-    resource          TEXT NOT NULL,
-    owner             TEXT NOT NULL,
-    purpose           TEXT NOT NULL DEFAULT '',
-    acquired_at       INTEGER NOT NULL,
-    expires_at        INTEGER NOT NULL,
-    lease_epoch       INTEGER NOT NULL DEFAULT 1,
-    lease_token       TEXT NOT NULL DEFAULT '',
-    state             TEXT NOT NULL DEFAULT 'active',
-    max_expires_at    INTEGER NOT NULL DEFAULT 0,
-    progress_step     INTEGER NOT NULL DEFAULT 0,
-    progress_hash     TEXT NOT NULL DEFAULT '',
-    last_heartbeat_at INTEGER NOT NULL DEFAULT 0,
-    require_progress  INTEGER NOT NULL DEFAULT 0,
-    drain_by          TEXT NOT NULL DEFAULT '',
-    drain_reason      TEXT NOT NULL DEFAULT '',
-    holder_session    TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY(project, resource)
-);
-
-CREATE TABLE IF NOT EXISTS claim_epochs (
-    project    TEXT NOT NULL,
-    resource   TEXT NOT NULL,
-    last_epoch INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(project, resource)
-);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
-    project,
-    key,
-    kind,
-    content,
-    source,
-    content='memories',
-    content_rowid='id',
-    tokenize='unicode61'
-);
-
-CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-    INSERT INTO memories_fts(rowid, project, key, kind, content, source)
-    VALUES (new.id, new.project, new.key, new.kind, new.content, new.source);
-END;
-
-CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-    INSERT INTO memories_fts(memories_fts, rowid, project, key, kind, content, source)
-    VALUES ('delete', old.id, old.project, old.key, old.kind, old.content, old.source);
-END;
-
-CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
-    INSERT INTO memories_fts(memories_fts, rowid, project, key, kind, content, source)
-    VALUES ('delete', old.id, old.project, old.key, old.kind, old.content, old.source);
-    INSERT INTO memories_fts(rowid, project, key, kind, content, source)
-    VALUES (new.id, new.project, new.key, new.kind, new.content, new.source);
-END;
-"#;
-
-/// Migrasi idempoten untuk DB lama (kolom `memories`, fencing `claims`, & tabel `claim_epochs`).
-pub fn migrate_schema(c: &Connection) -> Result<(), String> {
-    c.execute_batch(
-        "CREATE TABLE IF NOT EXISTS claim_epochs (
-            project TEXT NOT NULL, resource TEXT NOT NULL, last_epoch INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY(project, resource)
-         );",
-    )
-    .map_err(|e| format!("gagal migrasi tabel claim_epochs: {e}"))?;
-
-    for (col, ddl) in [
-        ("version", "INTEGER NOT NULL DEFAULT 1"),
-        ("updated_by", "TEXT NOT NULL DEFAULT ''"),
-        ("expires_at", "INTEGER"),
-    ] {
-        ensure_column(c, "memories", col, ddl)?;
-    }
-    for (col, ddl) in [
-        ("lease_epoch", "INTEGER NOT NULL DEFAULT 1"),
-        ("lease_token", "TEXT NOT NULL DEFAULT ''"),
-        ("state", "TEXT NOT NULL DEFAULT 'active'"),
-        ("max_expires_at", "INTEGER NOT NULL DEFAULT 0"),
-        ("progress_step", "INTEGER NOT NULL DEFAULT 0"),
-        ("progress_hash", "TEXT NOT NULL DEFAULT ''"),
-        ("last_heartbeat_at", "INTEGER NOT NULL DEFAULT 0"),
-        ("require_progress", "INTEGER NOT NULL DEFAULT 0"),
-        ("drain_by", "TEXT NOT NULL DEFAULT ''"),
-        ("drain_reason", "TEXT NOT NULL DEFAULT ''"),
-        ("holder_session", "TEXT NOT NULL DEFAULT ''"),
-    ] {
-        ensure_column(c, "claims", col, ddl)?;
-    }
-    let _ = c.execute(
-        "UPDATE claims SET max_expires_at = expires_at WHERE max_expires_at <= 0",
-        [],
-    );
-    let _ = c.execute(
-        "UPDATE claims SET last_heartbeat_at = acquired_at WHERE last_heartbeat_at <= 0",
-        [],
-    );
-    Ok(())
-}
-
-fn ensure_column(c: &Connection, table: &str, col: &str, ddl: &str) -> Result<(), String> {
-    let mut stmt = c
-        .prepare(&format!("PRAGMA table_info({table})"))
-        .map_err(|e| format!("gagal cek kolom {table}: {e}"))?;
-    let exists = stmt
-        .query_map([], |r| r.get::<_, String>(1))
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .any(|k| k == col);
-    if !exists {
-        c.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {ddl}"), [])
-            .map_err(|e| format!("gagal migrasi kolom {table}.{col}: {e}"))?;
-    }
-    Ok(())
 }

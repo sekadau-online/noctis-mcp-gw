@@ -138,6 +138,7 @@ async fn mcp_memory_cas_and_multi_project_isolation() {
                     "project": "noctis-mcp-gw",
                     "key": "stack-choice",
                     "content": "timpaan basi",
+                    "source": "README.md",
                     "expected_version": 99
                 }
             }),

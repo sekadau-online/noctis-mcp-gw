@@ -1,6 +1,6 @@
 [package]
 name = "noctis-mcp-gw"
-version = "0.7.1"
+version = "0.8.2"
 edition = "2024"
 license = "MIT"
 description = "Lightweight modular Rust MCP Gateway with strict policy guardrails, live Chromium visual QA, and design document rendering"
@@ -10,6 +10,7 @@ base64 = "0.22"
 ed25519-dalek = "2"
 flate2 = "1"
 futures-util = "0.3"
+getrandom = "0.3"
 httparse = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 pulldown-cmark = "0.13"

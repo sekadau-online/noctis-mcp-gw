@@ -12,12 +12,14 @@ description: >-
 Ikuti urutan singkat ini agar pekerjaan lintas sesi dan lintas agen tetap sinkron,
 hemat token, tahan *hang*/compaction, bebas zombie lease, dan tidak saling menimpa:
 
-1. **Mulai sesi / pasca-compaction → `mem_recall` + `coord_claim(list)`**
-   - Panggil `mem_recall(project="<nama-repo>", kind="checkpoint")` atau `mem_recall(..., summary_only=true)`
-     untuk menyapu keputusan arsitektur & checkpoint terakhir secara hemat token sebelum mengasumsikan apa pun.
+1. **Mulai sesi / pasca-compaction → `gw_status` / `mem_recall` + `coord_claim(list)`**
+   - Baca kontrak baku di `docs/STANDARD.md` v1.0 (hirarki otoritas: **repo git > entri `noctis-mcp-gw` terbaru > memori internal agen**).
+   - Cek daftar proyek & waktu update terakhir via `gw_status` (`memory_stats.project_details`), lalu panggil `mem_recall(project="<nama-repo>")` (otomatis `summary_only=true` bila `query` & `keys` kosong).
+   - Ambil detail presisi tanpa tebakan FTS5 lewat `mem_recall(project="<nama-repo>", keys=["key-1", "key-2"])`.
+   - Periksa flag `stale` & `age_days` pada hasil recall; entri bertanda `stale: true` wajib diverifikasi ulang ke repo sebelum dijadikan dasar keputusan.
    - Cek `coord_claim(action="list", project="<nama-repo>")` dan `git status` bila baru pulih dari *hang* atau
      compaction agar tahu resource mana yang masih menggantung.
-   - Jangan menyimpan kode sumber mentah atau nomor baris di memori — kode tetap dibaca lewat file/`rg`.
+   - Jangan menyimpan kode sumber mentah, secret, log panjang, atau nomor baris di memori — kode tetap dibaca lewat file/`rg`.
 
 2. **Sebelum mengedit file/modul/port → `coord_claim` (Fencing, Anti-Deadlock, & Recovery)**
    - Gunakan namespace konsisten (`file:<path>`, `mem:<key>`, `output:<name>`, `port:<num>`).
@@ -45,8 +47,14 @@ hemat token, tahan *hang*/compaction, bebas zombie lease, dan tidak saling menim
      sertakan `(resource, lease_token)` bila resource di-claim atau `require_lease_for_writes` aktif.
    - Set `return_preview: false` jika tidak perlu inspeksi visual ulang untuk menghemat token gambar.
 
-5. **Akhiri tugas / sebelum compaction → `mem_write` + `coord_claim(release)`**
-   - Simpan keputusan penting, akar masalah bugfix, atau checkpoint terbaru lewat `mem_write`
-     dengan `key` stabil, `expected_version` (CAS), serta `(resource, lease_token)` jika memegang lease.
+5. **Akhiri tugas / sebelum compaction → `mem_write` (Standar v1.0) + `coord_claim(release)`**
+   - Pastikan klien berjalan dengan `--agent <id>` eksplisit (mis. `agy-main`, `hermes-main`).
+   - Patuhi validasi keras v1.0 pada `mem_write`:
+     - `key`: huruf kecil `[a-z0-9][a-z0-9._-]*` maks 48 karakter (1 fakta = 1 key stabil).
+     - `source`: **WAJIB non-kosong** (path file, commit, test, atau URL verifikasi).
+     - `content`: maks **2048 byte** (ditolak bila melebihi batas — simpan materi panjang di repo lalu tulis pointer di memori).
+     - **Strict CAS default**: key baru boleh tanpa `expected_version`; overwrite/reaktivasi key yang sudah ada **wajib** `expected_version` yang cocok atau `force: true`.
+     - **`supersedes: ["key-lama", ...]`**: arsipkan key lama secara atomik dalam 1 transaksi saat mengganti fakta/checkpoint lama (jangan sisakan entri basi berstatus `active`).
    - Memori `kind="checkpoint"` otomatis diberi TTL default (`default_checkpoint_ttl_secs`, 7 hari) agar tidak menumpuk menjadi memori basi.
    - Arsipkan memori yang sudah usang (`action="archive"`) dan segera lepas semua claim (`action="release", release_all=true`).
+   - Untuk audit/recall 0-token dari shell atau pre-commit hook: `--lint-memory` (exit 2 bila melanggar), `--recall <project> [--summary] [--keys ...]`, dan `--audit-summary`.
