@@ -8,8 +8,8 @@ use crate::monitor::alerts::notify_alert_async;
 use crate::monitor::assets::{SECURITY_HEADERS, serve_dashboard_asset};
 use crate::monitor::audit_read::{filter_from_params, parse_query_params, render_prometheus};
 use crate::monitor::data::{
-    ArchiveMemoryReq, ReleaseClaimReq, UpsertMemoryReq, archive_memory, export_memories,
-    force_release_claim, list_claims, search_memories, upsert_memory,
+    ArchiveMemoryReq, DrainClaimReq, ReleaseClaimReq, UpsertMemoryReq, archive_memory, drain_claim,
+    export_memories, force_release_claim, list_claims, search_memories, upsert_memory,
 };
 use crate::monitor::metrics::build_overview;
 use crate::monitor::outputs::{list_outputs, read_output_file};
@@ -121,7 +121,10 @@ pub async fn handle_monitor_request(
             send_bytes_with_headers(stream, 200, "OK", "text/plain; version=0.0.4; charset=utf-8", SECURITY_HEADERS, render_prometheus(&ov).as_bytes()).await?;
         }
         ("GET", "/api/monitor/claims") => send_api(stream, list_claims(&ctx, &caller, params.get("project").map(String::as_str))).await?,
-        ("POST", "/api/monitor/claims/release") => send_parsed::<ReleaseClaimReq, _>(stream, &req.body, |r| force_release_claim(&ctx, &caller, r)).await?,
+        ("POST", "/api/monitor/claims/release") | ("POST", "/api/monitor/claims/break") => {
+            send_parsed::<ReleaseClaimReq, _>(stream, &req.body, |r| force_release_claim(&ctx, &caller, r)).await?
+        }
+        ("POST", "/api/monitor/claims/drain") => send_parsed::<DrainClaimReq, _>(stream, &req.body, |r| drain_claim(&ctx, &caller, r)).await?,
         ("GET", "/api/monitor/memories") => send_api(stream, search_memories(&ctx, &caller, &params)).await?,
         ("POST", "/api/monitor/memories/upsert") => send_parsed::<UpsertMemoryReq, _>(stream, &req.body, |r| upsert_memory(&ctx, &caller, r)).await?,
         ("POST", "/api/monitor/memories/archive") => send_parsed::<ArchiveMemoryReq, _>(stream, &req.body, |r| archive_memory(&ctx, &caller, r)).await?,
@@ -215,6 +218,8 @@ async fn send_api(stream: &mut TcpStream, res: Result<serde_json::Value, String>
 async fn send_err(stream: &mut TcpStream, err: String) -> Result<(), String> {
     let (code, reason) = if err.contains("akses") && err.contains("ditolak") {
         (403, "Forbidden")
+    } else if err.contains("CAS_CONFLICT") || err.contains("409") || err.contains("konflik versi") {
+        (409, "Conflict")
     } else if err.contains("tidak ditemukan") {
         (404, "Not Found")
     } else {

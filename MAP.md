@@ -12,9 +12,9 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `qa_compare_viewports` | Uji 1 URL lokal sekaligus pada Desktop (1280×800) dan Mobile (390×844) dalam 1 panggilan hemat token: cek horizontal overflow, console/network error, dan kembalikan 2 screenshot terkompresi. |
 | `doc_render` | Render dokumen desain (input HTML/CSS penuh atau Markdown dengan tema desain bersih) menjadi PDF dan/atau PNG di dalam output_dir, sekaligus mengembalikan gambar preview agar agen dapat memverifikasi tata letak dokumen. |
 | `output_list` | Daftar atau hapus artefak hasil render di dalam output_dir yang diizinkan (terbatas path_guard). |
-| `mem_write` | Simpan/perbarui (upsert dengan optimistic version CAS) atau arsipkan (archive) memori konteks terstruktur di SQLite lokal agar tidak hilang dan tidak saling timpa antar agen. |
+| `mem_write` | Simpan/perbarui (upsert dengan optimistic version CAS & fencing lease_token) atau arsipkan (archive) memori konteks terstruktur di SQLite lokal agar tidak hilang dan tidak saling timpa antar agen. |
 | `mem_recall` | Cari memori konteks aktif lewat SQLite FTS5 (BM25) atau ambil checkpoint/keputusan terbaru per proyek untuk mencegah halusinasi saat konteks terbatas. |
-| `coord_claim` | Koordinasi lease/lock resource ber-TTL (acquire/release/list) di SQLite atomik untuk mencegah dua agen mengedit file, modul, atau port yang sama secara bersamaan. |
+| `coord_claim` | Koordinasi lease/lock resource ber-TTL & fencing epoch monotonic (acquire/renew/release/drain/break/list) di SQLite atomik, anti-zombie heartbeat, & anti-deadlock multi-resource. |
 
 ## Peta Modul & Simbol Publik
 
@@ -25,9 +25,9 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/browser/input.rs` | 136 | `PageAction`, `is_mutating`, `run_page_actions` |
 | `src/browser/launcher.rs` | 160 | `BrowserPool`, `new`, `acquire_page_slot`, `available_slots`, `ws_url`, `is_running`, `shutdown` |
 | `src/browser/mod.rs` | 4 | — |
-| `src/helpers/atomic_io.rs` | 52 | `write_atomic` |
+| `src/helpers/atomic_io.rs` | 91 | `write_atomic`, `write_atomic_fenced` |
 | `src/helpers/audit.rs` | 171 | `AuditLogger`, `new`, `path`, `record`, `record_ctx`, `record_full`, `redact_value` |
-| `src/helpers/auth.rs` | 232 | `AgentRole`, `MonitorRole`, `MonitorTokenEntry`, `MonitorCaller`, `require_admin`, `allows_project`, `allows_all_projects`, `TokenPolicyEntry`, `CallerContext`, `local_stdio`, `require_write`, `check_project_allowed`, `sha256_hex`, `ct_eq`, `authenticate_bearer`, `authenticate_monitor_token`, `extract_bearer` |
+| `src/helpers/auth.rs` | 244 | `AgentRole`, `MonitorRole`, `MonitorTokenEntry`, `MonitorCaller`, `require_admin`, `allows_project`, `allows_all_projects`, `TokenPolicyEntry`, `CallerContext`, `local_stdio`, `require_write`, `require_admin`, `check_project_allowed`, `sha256_hex`, `ct_eq`, `authenticate_bearer`, `authenticate_monitor_token`, `extract_bearer` |
 | `src/helpers/img_opt.rs` | 66 | `OptimizedImage`, `optimize_to_jpeg` |
 | `src/helpers/mod.rs` | 9 | — |
 | `src/helpers/path_guard.rs` | 99 | `validate_project_id`, `ensure_root`, `project_root`, `resolve_inside` |
@@ -44,22 +44,26 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/mcp/protocol.rs` | 85 | `PROTOCOL_VERSION`, `JsonRpcRequest`, `JsonRpcResponse`, `JsonRpcError`, `ok`, `err`, `ToolDef`, `ContentBlock`, `ToolResult`, `text`, `error`, `mixed` |
 | `src/mcp/registry.rs` | 84 | `BoxFuture`, `AppContext`, `new`, `Tool`, `ToolRegistry`, `new`, `register`, `definitions`, `call` |
 | `src/mcp/server.rs` | 142 | `run_stdio`, `handle_request` |
-| `src/memory/claims.rs` | 187 | `claim_acquire`, `claim_release`, `claim_list`, `claim_list_all` |
-| `src/memory/mod.rs` | 5 | — |
-| `src/memory/portability.rs` | 166 | `ImportMode`, `ImportReport`, `export_bundle_json`, `export_to_file`, `import_bundle_json` |
-| `src/memory/query.rs` | 176 | `tokenize_fts`, `build_fts_queries`, `recall_rows`, `read_stats`, `vacuum_db`, `row_to_record` |
-| `src/memory/schema.rs` | 163 | `VALID_KINDS`, `normalize_kind`, `MemoryRecord`, `UpsertMemory`, `ClaimRecord`, `MemoryStats`, `ExportBundle`, `INIT_SQL`, `migrate_schema` |
-| `src/memory/store.rs` | 229 | `MemoryStore`, `new`, `upsert`, `archive`, `recall`, `vacuum`, `stats_if_exists` |
+| `src/memory/claim_ops.rs` | 205 | `claim_release`, `claim_release_fenced`, `claim_release_many`, `claim_release_owner_all`, `claim_list`, `claim_list_all` |
+| `src/memory/claim_preempt.rs` | 140 | `claim_drain`, `claim_break` |
+| `src/memory/claim_renew.rs` | 148 | `claim_renew` |
+| `src/memory/claims.rs` | 220 | `claim_acquire`, `claim_acquire_opts`, `claim_acquire_many` |
+| `src/memory/lease_guard.rs` | 242 | `LeaseGuard`, `ClaimAcquireOpts`, `with_defaults`, `ClaimRenewOpts`, `BreakLeaseResult`, `sqlite_now_secs`, `mint_lease_token`, `parse_lease_token_epoch`, `current_epoch_tx`, `bump_epoch_tx`, `purge_expired_claims_tx`, `verify_lease_tx`, `verify_no_active_claim_tx`, `suggested_backoff_ms`, `verify_lease`, `verify_unclaimed_or_fenced` |
+| `src/memory/mod.rs` | 9 | — |
+| `src/memory/portability.rs` | 171 | `ImportMode`, `ImportReport`, `export_bundle_json`, `export_to_file`, `import_bundle_json` |
+| `src/memory/query.rs` | 173 | `tokenize_fts`, `build_fts_queries`, `recall_rows`, `read_stats`, `vacuum_db`, `row_to_record` |
+| `src/memory/schema.rs` | 234 | `VALID_KINDS`, `normalize_kind`, `MemoryRecord`, `UpsertMemory`, `ClaimRecord`, `MemoryStats`, `ExportBundle`, `INIT_SQL`, `migrate_schema` |
+| `src/memory/store.rs` | 241 | `MemoryStore`, `new`, `upsert`, `archive`, `archive_fenced`, `recall`, `vacuum`, `stats_if_exists` |
 | `src/monitor/admin_routes.rs` | 105 | `handle_admin_system_route` |
 | `src/monitor/alerts.rs` | 148 | `AlertConfigReq`, `is_allowed_webhook_url`, `notify_alert_async`, `send_webhook_now`, `admin_save_alert_config`, `admin_test_alert` |
 | `src/monitor/assets.rs` | 30 | `MONITOR_CSP`, `SECURITY_HEADERS`, `serve_dashboard_asset` |
 | `src/monitor/audit_read.rs` | 238 | `AuditEvent`, `MonitorFilter`, `FileSig`, `parse_query_params`, `filter_from_params`, `audit_fingerprint`, `read_audit_events`, `event_visible_to`, `render_prometheus` |
-| `src/monitor/data.rs` | 166 | `ReleaseClaimReq`, `UpsertMemoryReq`, `ArchiveMemoryReq`, `list_claims`, `force_release_claim`, `search_memories`, `upsert_memory`, `archive_memory`, `export_memories` |
+| `src/monitor/data.rs` | 223 | `ReleaseClaimReq`, `DrainClaimReq`, `UpsertMemoryReq`, `ArchiveMemoryReq`, `list_claims`, `force_release_claim`, `drain_claim`, `search_memories`, `upsert_memory`, `archive_memory`, `export_memories` |
 | `src/monitor/keygen.rs` | 73 | `GeneratedSigningKey`, `generate_ed25519_keypair`, `format_keypair` |
 | `src/monitor/metrics.rs` | 238 | `TimeBucket`, `ToolMetric`, `CountMetric`, `OverviewPayload`, `build_overview` |
 | `src/monitor/mod.rs` | 18 | — |
 | `src/monitor/outputs.rs` | 106 | `OutputItem`, `list_outputs`, `read_output_file` |
-| `src/monitor/routes.rs` | 224 | `handle_monitor_request` |
+| `src/monitor/routes.rs` | 229 | `handle_monitor_request` |
 | `src/monitor/server.rs` | 93 | `run_dashboard`, `serve_dashboard_listener`, `serve_dashboard_runtime` |
 | `src/monitor/service.rs` | 155 | `open_browser`, `schedule_restart`, `service_status`, `install_service`, `uninstall_service` |
 | `src/monitor/sessions.rs` | 155 | `MONITOR_COOKIE_NAME`, `MonitorSessionStore`, `new`, `create`, `get`, `revoke`, `has_forbidden_query_token`, `extract_cookie`, `resolve_monitor_caller`, `build_session_cookie`, `is_https_forwarded` |
@@ -69,12 +73,12 @@ Aturan anti-godfile aktif: setiap berkas `src/**/*.rs` wajib `<= 250` baris (dij
 | `src/monitor/state.rs` | 115 | `MonitorRuntime`, `from_context`, `current_ctx`, `needs_setup`, `setup_requires_code`, `verify_setup_code`, `reload_policy`, `is_loopback_bind` |
 | `src/monitor/updater.rs` | 230 | `UpdateCheckInfo`, `UpdateApplyResult`, `current_target`, `rollback_path`, `check_update`, `apply_update`, `rollback_update` |
 | `src/monitor/updater_verify.rs` | 185 | `is_allowed_release_url`, `is_valid_repo_slug`, `parse_semver`, `is_newer_semver`, `verify_ed25519_signature`, `parse_sha256sums`, `verify_sha256_bytes`, `extract_binary_safe` |
-| `src/policy.rs` | 228 | `Policy`, `load`, `lock_project`, `resolve_project`, `detect_chromium_bin` |
-| `src/tools/coord_claim.rs` | 117 | `CoordClaimTool` |
-| `src/tools/doc_render.rs` | 195 | `DocRenderTool`, `wrap_markdown_design` |
-| `src/tools/gw_status.rs` | 68 | `GwStatusTool` |
+| `src/policy.rs` | 238 | `Policy`, `load`, `lock_project`, `resolve_project`, `detect_chromium_bin` |
+| `src/tools/coord_claim.rs` | 241 | `CoordClaimTool` |
+| `src/tools/doc_render.rs` | 230 | `DocRenderTool`, `wrap_markdown_design` |
+| `src/tools/gw_status.rs` | 71 | `GwStatusTool` |
 | `src/tools/mem_recall.rs` | 72 | `MemRecallTool` |
-| `src/tools/mem_write.rs` | 108 | `MemWriteTool` |
+| `src/tools/mem_write.rs` | 157 | `MemWriteTool` |
 | `src/tools/mod.rs` | 25 | `build_registry` |
 | `src/tools/output_list.rs` | 105 | `OutputListTool` |
 | `src/tools/qa_common.rs` | 64 | `Viewport`, `viewport_preset`, `read_layout_metrics`, `format_diagnostics`, `capture_compact` |

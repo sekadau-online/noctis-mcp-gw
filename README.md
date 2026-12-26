@@ -6,10 +6,10 @@ MCP Gateway ringan berbasis **Rust** untuk sharing multi-agent dengan batas keam
 - **Tanpa godfile:** setiap berkas di `src/**/*.rs` dibatasi maksimal **250 baris** (diverifikasi otomatis oleh `cargo test`).
 - **Helper reusable:** `url_guard`, `path_guard`, `img_opt`, `text_budget`, `atomic_io`, `auth`, `audit`, `MemoryStore`, dan `BrowserPool`/`PageSession` dipakai ulang lintas tool.
 - **Mapping selalu sync:** [`MAP.md`](./MAP.md) digenerate otomatis oleh `cargo run -- --sync-map` dan diverifikasi oleh test `map_md_is_always_in_sync` (test gagal bila tertinggal).
-- **Anti-race condition multi-agent:**
-  - **Optimistic locking (`version` CAS)** pada `mem_write` (`expected_version`) + jejak penulis (`updated_by`).
-  - **Lease/lock resource ber-TTL (`coord_claim`)** di SQLite atomik (`BEGIN IMMEDIATE`) agar 2 agen tidak mengedit file/modul/port yang sama bersamaan.
-  - **Atomic write** (`write_atomic`) di `doc_render` & `--export`.
+- **Anti-race condition, anti-zombie lease, & anti-deadlock multi-agent:**
+  - **Optimistic locking (`version` CAS) + Fencing Guard (`(resource, lease_token)`)** pada `mem_write` & `write_atomic_fenced` (`doc_render`): menolak `409 CAS_CONFLICT` jika `lease_epoch` SQLite sudah lebih tinggi, dengan lock per-path sebelum `rename`.
+  - **Lease/lock ber-epoch monotonic (`coord_claim`)** di SQLite atomik (`BEGIN IMMEDIATE`) dengan jam terpusat SQLite + *monotonic floor* (anti clock skew & NTP backward jump), progress-based heartbeat (`progress_step`/`progress_hash` + hard cap `max_lease_duration`), preemption eksplisit (`drain` / `break` + `audit.jsonl` & webhook alert), serta urutan leksikografis `(project, resource)` + claim multi-resource atomik (`resources: [...]`).
+  - **Profil produksi multi-agent:** aktifkan `"require_lease_for_writes": true` dan `"require_progress_heartbeat": true` di `policy.json` (default `false` untuk kompatibilitas mundur).
 - **Super ringan:** browser Chromium berjalan *lazy-launch* dan otomatis ditutup saat idle (`browser_idle_secs`).
 
 ## Build & Sinkronisasi MAP
@@ -67,7 +67,7 @@ Batas default:
    ```bash
    ./target/release/noctis-mcp-gw --hash-token "TOKEN_RAHASIA_AGEN_A"
    ```
-2. Masukkan hash-nya ke `auth_tokens` di `policy.json` (dengan `agent_id`, `role: "read" | "write"`, dan `allowed_projects`).
+2. Masukkan hash-nya ke `auth_tokens` di `policy.json` (dengan `agent_id`, `role: "read" | "write" | "admin"`, dan `allowed_projects`). Peran `"admin"` diizinkan menjalankan preemption (`drain`/`break`).
 3. Jalankan daemon (fail-closed: menolak start bila `auth_tokens` kosong):
    ```bash
    ./target/release/noctis-mcp-gw --policy policy.json --http 127.0.0.1:8787

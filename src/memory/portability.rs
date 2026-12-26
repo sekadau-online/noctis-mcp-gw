@@ -1,7 +1,8 @@
 use crate::helpers::atomic_io::write_atomic;
+use crate::memory::lease_guard::sqlite_now_secs;
 use crate::memory::query::row_to_record;
 use crate::memory::schema::{ExportBundle, normalize_kind};
-use crate::memory::store::{MemoryStore, now_secs};
+use crate::memory::store::MemoryStore;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use std::path::Path;
@@ -22,7 +23,8 @@ pub struct ImportReport {
 /// Ekspor seluruh entri memori (atau 1 proyek) menjadi JSON portabel.
 pub fn export_bundle_json(store: &MemoryStore, project: Option<&str>) -> Result<String, String> {
     let proj = project.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let records = store.with_conn(|c| {
+    let (exported_at, records) = store.with_conn(|c| {
+        let now = sqlite_now_secs(c)?;
         let mut stmt = c
             .prepare(
                 "SELECT project, key, kind, content, source, status, version, updated_by, updated_at, expires_at
@@ -34,11 +36,12 @@ pub fn export_bundle_json(store: &MemoryStore, project: Option<&str>) -> Result<
         let rows = stmt
             .query_map(params![proj], row_to_record)
             .map_err(|e| format!("gagal query export: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        let list = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        Ok((now, list))
     })?;
     let bundle = ExportBundle {
         format_version: 1,
-        exported_at: now_secs(),
+        exported_at,
         project_filter: proj,
         records,
     };
@@ -150,6 +153,8 @@ mod tests {
                 updated_by: "agent-a".into(),
                 expected_version: None,
                 ttl_secs: None,
+                lease_guard: None,
+                require_lease: false,
             },
             2048,
         )

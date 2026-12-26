@@ -12,13 +12,16 @@
 
   let claims = $state<ClaimRecord[]>([]);
   let loading = $state(false);
-  let nowSec = $state(Math.floor(Date.now() / 1000));
+  let loadedAtMs = $state(Date.now());
+  let tickMs = $state(Date.now());
 
   async function load() {
     loading = true;
     try {
       const res = await api.claims(project || undefined);
       claims = res.claims;
+      loadedAtMs = Date.now();
+      tickMs = loadedAtMs;
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal memuat claims');
     } finally {
@@ -33,34 +36,56 @@
 
   $effect(() => {
     const id = setInterval(() => {
-      nowSec = Math.floor(Date.now() / 1000);
+      tickMs = Date.now();
     }, 1000);
     return () => clearInterval(id);
   });
 
-  async function release(c: ClaimRecord) {
-    if (!confirm(`Lepas paksa lock '${c.project}/${c.resource}' milik '${c.owner}'?`)) return;
+  async function drain(c: ClaimRecord) {
+    const reason = prompt(`Alasan drain lock '${c.project}/${c.resource}' milik '${c.owner}'?`, 'operator drain');
+    if (reason === null) return;
     try {
-      await api.releaseClaim(c.project, c.resource);
-      onNotify(`Claim '${c.resource}' dilepas.`);
+      await api.drainClaim(c.project, c.resource, reason.trim() || 'operator drain', 30);
+      onNotify(`Claim '${c.resource}' ditandai draining.`);
+      await load();
+      onChanged();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gagal drain claim');
+    }
+  }
+
+  async function release(c: ClaimRecord) {
+    const reason = prompt(`Putus paksa (break-lease) '${c.project}/${c.resource}' milik '${c.owner}'? Masukkan alasan:`, 'zombie lease override');
+    if (reason === null) return;
+    try {
+      await api.releaseClaim(c.project, c.resource, reason.trim() || 'admin break-lease');
+      onNotify(`Claim '${c.resource}' diputus (epoch naik).`);
       await load();
       onChanged();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal melepas claim');
     }
   }
+
+  // Hitung sisa waktu & umur heartbeat relatif terhadap respons server (kebal clock skew browser).
   let rows = $derived(
-    claims.map((c) => ({
-      c,
-      rem: Math.max(0, c.expires_at - nowSec),
-    })),
+    claims.map((c) => {
+      const elapsed = Math.max(0, Math.floor((tickMs - loadedAtMs) / 1000));
+      const baseHbAge = Math.max(0, (c.server_now || c.acquired_at) - (c.last_heartbeat_at || c.acquired_at));
+      return {
+        c,
+        rem: Math.max(0, c.remaining_secs - elapsed),
+        capRem: Math.max(0, (c.hard_cap_remaining_secs ?? c.remaining_secs) - elapsed),
+        hbAge: baseHbAge + elapsed,
+      };
+    }),
   );
 </script>
 
 <div class="card stack" style="gap: 10px">
   <div class="between">
     <div class="row">
-      <strong>Active Resource Claims / Locks</strong>
+      <strong>Active Resource Claims / Leases</strong>
       <span class="badge badge-accent">{claims.length} aktif</span>
     </div>
     <button class="btn btn-sm" onclick={load} disabled={loading}>Refresh</button>
@@ -72,9 +97,9 @@
         <tr>
           <th>Project</th>
           <th>Resource</th>
-          <th>Owner</th>
-          <th>Purpose</th>
-          <th>Sisa TTL</th>
+          <th>Owner / Epoch</th>
+          <th>State / Progres</th>
+          <th>Sisa TTL / Cap</th>
           {#if isAdmin}<th>Aksi</th>{/if}
         </tr>
       </thead>
@@ -86,20 +111,34 @@
             </td>
           </tr>
         {:else}
-          {#each rows as { c, rem }}
+          {#each rows as { c, rem, capRem, hbAge }}
             <tr>
               <td class="mono">{c.project}</td>
-              <td class="mono"><strong>{c.resource}</strong></td>
-              <td class="mono">{c.owner}</td>
-              <td class="muted">{c.purpose || '—'}</td>
+              <td class="mono">
+                <strong>{c.resource}</strong>
+                {#if c.purpose}<div class="muted" style="font-size: 11px">{c.purpose}</div>{/if}
+              </td>
+              <td class="mono">
+                {c.owner}
+                <span class="badge badge-accent">ep#{c.lease_epoch}</span>
+              </td>
+              <td class="mono">
+                <span class={`badge ${c.state === 'draining' ? 'badge-warn' : 'badge-ok'}`}>{c.state}</span>
+                <span class="muted" style="font-size: 11px">step {c.progress_step}</span>
+                <div class={hbAge > 60 ? 'badge badge-warn' : 'muted'} style="font-size: 11px; margin-top: 2px">
+                  hb {hbAge}s lalu{c.drain_reason ? ` · ${c.drain_reason}` : ''}
+                </div>
+              </td>
               <td class="mono">
                 <span class={`badge ${rem < 30 ? 'badge-warn' : 'badge-ok'}`}>{rem}s</span>
+                <span class="muted" style="font-size: 11px">/ cap {capRem}s</span>
               </td>
               {#if isAdmin}
-                <td>
-                  <button class="btn btn-danger btn-sm" onclick={() => release(c)}>
-                    Force Release
-                  </button>
+                <td class="row" style="gap: 6px">
+                  {#if c.state !== 'draining'}
+                    <button class="btn btn-sm" onclick={() => drain(c)}>Drain</button>
+                  {/if}
+                  <button class="btn btn-danger btn-sm" onclick={() => release(c)}>Break</button>
                 </td>
               {/if}
             </tr>

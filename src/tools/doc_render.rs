@@ -1,10 +1,11 @@
 use crate::browser::actions::PageSession;
-use crate::helpers::atomic_io::write_atomic;
+use crate::helpers::atomic_io::write_atomic_fenced;
 use crate::helpers::auth::CallerContext;
 use crate::helpers::img_opt::optimize_to_jpeg;
 use crate::helpers::path_guard::{ensure_root, project_root, resolve_inside};
 use crate::mcp::protocol::{ContentBlock, ToolDef, ToolResult};
 use crate::mcp::registry::{AppContext, BoxFuture, Tool};
+use crate::memory::lease_guard::LeaseGuard;
 use pulldown_cmark::{Options, Parser, html};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,6 +25,8 @@ struct DocRenderArgs {
     landscape: bool,
     #[serde(default = "default_true")]
     return_preview: bool,
+    resource: Option<String>,
+    lease_token: Option<String>,
 }
 
 fn default_format() -> String { "both".into() }
@@ -47,7 +50,9 @@ impl Tool for DocRenderTool {
                     "html": { "type": "string", "description": "Dokumen HTML/CSS lengkap untuk desain kustom" },
                     "markdown": { "type": "string", "description": "Konten Markdown (otomatis dibungkus template desain modern)" },
                     "landscape": { "type": "boolean", "default": false },
-                    "return_preview": { "type": "boolean", "default": true }
+                    "return_preview": { "type": "boolean", "default": true },
+                    "resource": { "type": "string", "description": "Nama resource claim untuk fencing guard write_atomic" },
+                    "lease_token": { "type": "string", "description": "Fencing token dari coord_claim; ditolak 409 CAS_CONFLICT jika epoch basi" }
                 }
             }),
         }
@@ -75,18 +80,48 @@ impl Tool for DocRenderTool {
                 _ => return ToolResult::error("wajib mengisi salah satu dari 'html' atau 'markdown'"),
             };
 
-            let scoped_root = match ctx.policy.resolve_project(input.project.as_deref(), caller) {
-                Ok(Some(proj)) => match project_root(&ctx.policy.output_dir, &proj) {
-                    Ok(r) => r,
-                    Err(e) => return ToolResult::error(e),
-                },
-                Ok(None) => match ensure_root(&ctx.policy.output_dir) {
-                    Ok(r) => r,
-                    Err(e) => return ToolResult::error(e),
-                },
+            let resolved_proj = match ctx.policy.resolve_project(input.project.as_deref(), caller) {
+                Ok(p) => p,
                 Err(e) => return ToolResult::error(e),
             };
+            let scoped_root = match &resolved_proj {
+                Some(proj) => match project_root(&ctx.policy.output_dir, proj) {
+                    Ok(r) => r,
+                    Err(e) => return ToolResult::error(e),
+                },
+                None => match ensure_root(&ctx.policy.output_dir) {
+                    Ok(r) => r,
+                    Err(e) => return ToolResult::error(e),
+                },
+            };
             let base = input.output_name.trim().trim_end_matches(".pdf").trim_end_matches(".png");
+            let lease_guard = match (
+                input.resource.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                input.lease_token.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            ) {
+                (Some(r), Some(t)) => Some(LeaseGuard { resource: r.into(), lease_token: t.into(), owner: caller.agent_id.clone() }),
+                (None, Some(t)) => Some(LeaseGuard { resource: format!("output:{base}"), lease_token: t.into(), owner: caller.agent_id.clone() }),
+                (Some(_), None) => return ToolResult::error("409 CAS_CONFLICT: field 'lease_token' wajib diisi bersama 'resource'"),
+                (None, None) => None,
+            };
+            let out_cand = format!("output:{base}");
+            let check_fence = || {
+                if let Some(ref proj) = resolved_proj {
+                    ctx.memory.verify_unclaimed_or_fenced(
+                        proj,
+                        &[base, &out_cand],
+                        lease_guard.as_ref(),
+                        ctx.policy.require_lease_for_writes,
+                    )
+                } else if ctx.policy.require_lease_for_writes {
+                    Err("409 CAS_CONFLICT: project dan (resource, lease_token) wajib saat require_lease_for_writes aktif".into())
+                } else {
+                    Ok(())
+                }
+            };
+            if let Err(e) = check_fence() {
+                return ToolResult::error(e);
+            }
             let want_pdf = matches!(input.format.as_str(), "pdf" | "both");
             let want_png = matches!(input.format.as_str(), "png" | "both");
             let pdf_path = if want_pdf {
@@ -143,13 +178,13 @@ impl Tool for DocRenderTool {
 
             let mut saved = Vec::new();
             if let (Some(path), Some(bytes)) = (&pdf_path, &pdf_bytes) {
-                if let Err(e) = write_atomic(path, bytes) {
+                if let Err(e) = write_atomic_fenced(path, bytes, check_fence) {
                     return ToolResult::error(format!("gagal simpan PDF: {e}"));
                 }
                 saved.push(json!({ "type": "pdf", "path": path, "bytes": bytes.len() }));
             }
             if let (Some(path), Some(bytes)) = (&png_path, &png_bytes) {
-                if let Err(e) = write_atomic(path, bytes) {
+                if let Err(e) = write_atomic_fenced(path, bytes, check_fence) {
                     return ToolResult::error(format!("gagal simpan PNG: {e}"));
                 }
                 saved.push(json!({ "type": "png", "path": path, "bytes": bytes.len() }));
