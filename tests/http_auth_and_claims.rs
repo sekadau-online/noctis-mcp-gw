@@ -113,7 +113,8 @@ async fn http_daemon_enforces_bearer_auth_roles_and_multi_agent_claims() {
     assert_eq!(code, 200);
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_ne!(v["result"]["isError"], json!(true));
-    assert!(v["result"]["content"][0]["text"].as_str().unwrap().contains("\"owner\": \"agent-a\""));
+    let claim_out: Value = serde_json::from_str(v["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(claim_out["claim"]["owner"], json!("agent-a"));
 
     // 4. Agent B mencoba claim resource yang sama -> ditolak anti-race!
     let claim_b = json!({
@@ -185,7 +186,7 @@ async fn http_daemon_enforces_bearer_auth_roles_and_multi_agent_claims() {
     .await;
     assert_eq!(code, 403, "Origin eksternal harus ditolak 403");
 
-    // 10. Streamable HTTP Mcp-Session-Id pada initialize + DELETE /mcp
+    // 10. Streamable HTTP Mcp-Session-Id pada initialize + claim terikat sesi + DELETE /mcp auto-release
     let init_req = json!({"jsonrpc":"2.0","id":7,"method":"initialize","params":{}}).to_string();
     let (code, hdrs, _) = http_call_raw(&addr, "POST", "/mcp", Some(tok_b), "", &init_req).await;
     assert_eq!(code, 200);
@@ -194,6 +195,17 @@ async fn http_daemon_enforces_bearer_auth_roles_and_multi_agent_claims() {
         .find_map(|l| l.strip_prefix("Mcp-Session-Id: "))
         .expect("initialize harus mengembalikan header Mcp-Session-Id");
     assert_eq!(sid.len(), 32);
+
+    let sess_claim = json!({
+        "jsonrpc":"2.0","id":8,"method":"tools/call",
+        "params":{"name":"coord_claim","arguments":{
+            "action":"acquire","project":"proj-1","resource":"src/sess-bound.ts","purpose":"session test"
+        }}
+    }).to_string();
+    let (code, _, body) = http_call_raw(&addr, "POST", "/mcp", Some(tok_b), &format!("Mcp-Session-Id: {sid}\r\n"), &sess_claim).await;
+    assert_eq!(code, 200);
+    assert_ne!(serde_json::from_str::<Value>(&body).unwrap()["result"]["isError"], json!(true));
+
     let (del_code, _, _) = http_call_raw(
         &addr,
         "DELETE",
@@ -204,6 +216,28 @@ async fn http_daemon_enforces_bearer_auth_roles_and_multi_agent_claims() {
     )
     .await;
     assert_eq!(del_code, 204);
+
+    // Session yang sudah dihapus harus mengembalikan 404 saat dipakai ulang, dan claim-nya otomatis dilepas!
+    let (stale_code, _, _) = http_call_raw(
+        &addr,
+        "POST",
+        "/mcp",
+        Some(tok_b),
+        &format!("Mcp-Session-Id: {sid}\r\n"),
+        &ping_req,
+    )
+    .await;
+    assert_eq!(stale_code, 404, "Mcp-Session-Id yang sudah di-DELETE wajib ditolak 404");
+
+    // Agent A kini bisa meng-claim src/sess-bound.ts karena otomatis dilepas saat DELETE /mcp
+    let takeover = json!({
+        "jsonrpc":"2.0","id":9,"method":"tools/call",
+        "params":{"name":"coord_claim","arguments":{
+            "action":"acquire","project":"proj-1","resource":"src/sess-bound.ts","purpose":"after delete"
+        }}
+    }).to_string();
+    let (_, body) = http_call(&addr, "POST", "/mcp", Some(tok_a), &takeover).await;
+    assert_ne!(serde_json::from_str::<Value>(&body).unwrap()["result"]["isError"], json!(true));
 
     // 11. Rate-limit per-agent (http_rpm_per_agent=8): banjir request agent-a harus kena HTTP 429,
     //     sedangkan agent-b tetap 200 OK.

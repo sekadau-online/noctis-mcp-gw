@@ -42,6 +42,24 @@
 
   let isAdmin = $derived(me?.caller.role === 'admin');
 
+  function sparkPath(values: number[], w = 88, h = 24): string {
+    if (values.length < 2) return '';
+    const max = Math.max(1, ...values);
+    const step = w / (values.length - 1);
+    const pts = values.map((v, i) => ({ x: i * step, y: h - 3 - (v / max) * (h - 6) }));
+    let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const mx = ((pts[i].x + pts[i + 1].x) / 2).toFixed(1);
+      d += ` Q${pts[i].x.toFixed(1)},${pts[i].y.toFixed(1)} ${mx},${((pts[i].y + pts[i + 1].y) / 2).toFixed(1)}`;
+    }
+    const last = pts[pts.length - 1];
+    d += ` T${last.x.toFixed(1)},${last.y.toFixed(1)}`;
+    return d;
+  }
+
+  let callsSpark = $derived(sparkPath((overview?.buckets ?? []).map((b) => b.ok + b.err)));
+  let msSpark = $derived(sparkPath((overview?.buckets ?? []).map((b) => b.avg_ms)));
+
   let filteredRecent = $derived.by(() => {
     const rows = overview?.recent ?? [];
     if (selectedBucketTs === null || !overview || overview.buckets.length === 0) return rows;
@@ -249,35 +267,52 @@
 
     {#if overview}
       <section class="grid-kpi">
-        <div class="card kpi-card" style="border-top: 2px solid var(--accent)">
-          <div class="muted kpi-lbl">Total Panggilan</div>
+        <div class="card kpi-card kpi-cyan">
+          <div class="between" style="gap: 6px">
+            <div class="kpi-lbl-row"><i class="kpi-dot" style="background: #22d3ee; box-shadow: 0 0 8px #22d3ee"></i><span class="muted kpi-lbl">Total Panggilan</span></div>
+            {#if callsSpark}
+              <svg class="kpi-spark" viewBox="0 0 88 24" aria-hidden="true">
+                <path d={callsSpark} fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            {/if}
+          </div>
           <div class="kpi mono">{overview.total_calls}</div>
           <div class="muted kpi-sub">{overview.ok_calls} ok • {overview.err_calls} err</div>
         </div>
-        <div class="card kpi-card" style={`border-top: 2px solid ${overview.error_rate_pct > 10 ? 'var(--err)' : 'var(--ok)'}`}>
-          <div class="muted kpi-lbl">Error Rate</div>
+        <div class={`card kpi-card ${overview.error_rate_pct > 10 ? 'kpi-err' : 'kpi-ok'}`}>
+          <div class="kpi-lbl-row">
+            <i class="kpi-dot" style={`background: ${overview.error_rate_pct > 10 ? '#fb7185' : '#34d399'}; box-shadow: 0 0 8px ${overview.error_rate_pct > 10 ? '#fb7185' : '#34d399'}`}></i>
+            <span class="muted kpi-lbl">Error Rate</span>
+          </div>
           <div class="kpi mono" style={`color: ${overview.error_rate_pct > 10 ? 'var(--err)' : 'var(--ok)'}`}>
             {overview.error_rate_pct}%
           </div>
           <div class="muted kpi-sub">pada filter aktif</div>
         </div>
-        <div class="card kpi-card" style="border-top: 2px solid #38bdf8">
-          <div class="muted kpi-lbl">Latensi Avg / P95</div>
+        <div class="card kpi-card kpi-indigo">
+          <div class="between" style="gap: 6px">
+            <div class="kpi-lbl-row"><i class="kpi-dot" style="background: #818cf8; box-shadow: 0 0 8px #818cf8"></i><span class="muted kpi-lbl">Latensi Avg / P95</span></div>
+            {#if msSpark}
+              <svg class="kpi-spark" viewBox="0 0 88 24" aria-hidden="true">
+                <path d={msSpark} fill="none" stroke="#818cf8" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            {/if}
+          </div>
           <div class="kpi mono">{overview.avg_ms}<span class="kpi-unit muted">/{overview.p95_ms}ms</span></div>
           <div class="muted kpi-sub">eksekusi tool</div>
         </div>
-        <div class="card kpi-card" style="border-top: 2px solid var(--purple)">
-          <div class="muted kpi-lbl">Est. Token Payload</div>
+        <div class="card kpi-card kpi-purple">
+          <div class="kpi-lbl-row"><i class="kpi-dot" style="background: #a78bfa; box-shadow: 0 0 8px #a78bfa"></i><span class="muted kpi-lbl">Est. Token Payload</span></div>
           <div class="kpi mono" style="color: var(--purple)">~{overview.est_tokens}</div>
           <div class="muted kpi-sub">{fmtBytes(overview.total_response_bytes)} • {overview.truncated_calls} dipangkas</div>
         </div>
-        <div class="card kpi-card" style="border-top: 2px solid #0ea5e9">
-          <div class="muted kpi-lbl">Active Claims</div>
+        <div class="card kpi-card kpi-cyan">
+          <div class="kpi-lbl-row"><i class="kpi-dot" style="background: #38bdf8; box-shadow: 0 0 8px #38bdf8"></i><span class="muted kpi-lbl">Active Claims</span></div>
           <div class="kpi mono" style="color: var(--accent)">{overview.active_claims}</div>
           <div class="muted kpi-sub">resource ter-lock</div>
         </div>
-        <div class="card kpi-card" style="border-top: 2px solid var(--ok)">
-          <div class="muted kpi-lbl">Memori SQLite</div>
+        <div class="card kpi-card kpi-ok">
+          <div class="kpi-lbl-row"><i class="kpi-dot" style="background: #34d399; box-shadow: 0 0 8px #34d399"></i><span class="muted kpi-lbl">Memori SQLite</span></div>
           <div class="kpi mono">{overview.active_memories}</div>
           <div class="muted kpi-sub">{overview.archived_memories} arsip</div>
         </div>
@@ -360,10 +395,11 @@
     padding: 12px 16px 24px;
   }
   .topbar {
-    padding: 10px 14px;
+    padding: 11px 16px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 9px;
+    background: linear-gradient(135deg, rgba(14, 24, 46, 0.78), rgba(7, 13, 27, 0.88));
   }
   .topbar-main {
     display: flex;
@@ -372,21 +408,22 @@
     flex-wrap: wrap;
   }
   .brand-mark {
-    width: 26px;
-    height: 26px;
-    border-radius: 7px;
-    background: linear-gradient(135deg, #0284c7, #38bdf8);
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, #22d3ee 0%, #0284c7 55%, #6366f1 100%);
     color: #fff;
     font-weight: 800;
     font-size: 13px;
     display: grid;
     place-items: center;
     flex-shrink: 0;
+    box-shadow: 0 0 18px rgba(34, 211, 238, 0.36);
   }
   .nav-strip {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     overflow-x: auto;
     max-width: 100%;
     padding-bottom: 1px;
@@ -397,8 +434,8 @@
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
+    padding-top: 9px;
+    border-top: 1px solid rgba(148, 163, 184, 0.1);
   }
   .filter-selects {
     display: flex;
@@ -408,11 +445,22 @@
   }
   .filter-selects .select { font-size: 12px; padding: 5px 8px; }
 
-  .kpi-card { padding: 10px 13px; }
-  .kpi-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
-  .kpi { font-size: 22px; font-weight: 700; line-height: 1.2; margin-top: 3px; }
+  .kpi-card {
+    padding: 12px 14px;
+    overflow: hidden;
+  }
+  .kpi-cyan { background: radial-gradient(circle at 92% 10%, rgba(34, 211, 238, 0.12), transparent 58%), linear-gradient(155deg, rgba(17, 27, 50, 0.68), rgba(9, 15, 29, 0.86)); }
+  .kpi-ok { background: radial-gradient(circle at 92% 10%, rgba(52, 211, 153, 0.12), transparent 58%), linear-gradient(155deg, rgba(17, 27, 50, 0.68), rgba(9, 15, 29, 0.86)); }
+  .kpi-err { background: radial-gradient(circle at 92% 10%, rgba(251, 113, 133, 0.14), transparent 58%), linear-gradient(155deg, rgba(17, 27, 50, 0.68), rgba(9, 15, 29, 0.86)); }
+  .kpi-indigo { background: radial-gradient(circle at 92% 10%, rgba(129, 140, 248, 0.13), transparent 58%), linear-gradient(155deg, rgba(17, 27, 50, 0.68), rgba(9, 15, 29, 0.86)); }
+  .kpi-purple { background: radial-gradient(circle at 92% 10%, rgba(167, 139, 250, 0.13), transparent 58%), linear-gradient(155deg, rgba(17, 27, 50, 0.68), rgba(9, 15, 29, 0.86)); }
+  .kpi-lbl-row { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .kpi-dot { width: 6px; height: 6px; border-radius: 99px; flex-shrink: 0; display: inline-block; }
+  .kpi-lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi-spark { width: 64px; height: 18px; flex-shrink: 0; opacity: 0.88; }
+  .kpi { font-size: 23px; font-weight: 700; line-height: 1.2; margin-top: 5px; letter-spacing: -0.02em; }
   .kpi-unit { font-size: 12.5px; font-weight: 500; margin-left: 2px; }
-  .kpi-sub { font-size: 11px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi-sub { font-size: 11px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .overview-split {
     display: grid;

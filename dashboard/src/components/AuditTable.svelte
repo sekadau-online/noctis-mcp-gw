@@ -213,19 +213,25 @@
   .ev-item {
     width: 100%;
     text-align: left;
-    background: rgba(8, 13, 26, 0.72);
-    border: 1px solid var(--border);
-    border-left: 3px solid rgba(34, 197, 94, 0.7);
-    border-radius: 8px;
-    padding: 8px 10px;
+    background: rgba(6, 11, 24, 0.62);
+    border: 1px solid rgba(148, 163, 184, 0.11);
+    border-radius: 11px;
+    padding: 9px 11px;
     cursor: pointer;
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    transition: background 0.14s, border-color 0.14s;
+    gap: 4px;
+    transition: background 0.18s, border-color 0.18s, box-shadow 0.18s;
   }
-  .ev-item.is-err { border-left-color: var(--err); background: rgba(244, 63, 94, 0.06); }
-  .ev-item:hover { background: rgba(56, 189, 248, 0.09); border-color: rgba(56, 189, 248, 0.4); }
+  .ev-item.is-err {
+    border-color: rgba(251, 113, 133, 0.28);
+    background: radial-gradient(circle at 95% 15%, rgba(244, 63, 94, 0.12), transparent 60%), rgba(22, 10, 22, 0.56);
+  }
+  .ev-item:hover {
+    background: rgba(34, 211, 238, 0.08);
+    border-color: rgba(56, 189, 248, 0.36);
+    box-shadow: 0 0 18px rgba(34, 211, 238, 0.1);
+  }
   .ev-tool { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ev-meta { font-size: 11px; display: flex; gap: 6px; flex-wrap: wrap; }
   .ev-sum { font-size: 12px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -235,9 +241,10 @@
     height: 8px;
     border-radius: 99px;
     background: var(--ok);
-    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
+    box-shadow: 0 0 10px rgba(52, 211, 153, 0.7);
+    animation: pulse-halo 2.2s ease-in-out infinite;
   }
-  .live-dot.paused { background: var(--warn); box-shadow: none; }
+  .live-dot.paused { background: var(--warn); box-shadow: none; animation: none; }
 
   .summary-cell { max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mobile-cards { display: none; flex-direction: column; gap: 7px; }

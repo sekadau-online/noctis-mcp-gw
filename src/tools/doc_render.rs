@@ -190,7 +190,7 @@ impl Tool for DocRenderTool {
                 saved.push(json!({ "type": "png", "path": path, "bytes": bytes.len() }));
             }
 
-            let meta = serde_json::to_string_pretty(&json!({ "saved": saved })).unwrap_or_default();
+            let meta = serde_json::to_string(&json!({ "saved": saved })).unwrap_or_default();
             if input.return_preview
                 && let Some(bytes) = png_bytes
                     && let Ok(opt) = optimize_to_jpeg(&bytes, ctx.policy.max_image_width, ctx.policy.jpeg_quality) {

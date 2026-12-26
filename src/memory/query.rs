@@ -125,8 +125,8 @@ pub fn read_stats(c: &Connection) -> Result<MemoryStats, String> {
     Ok(MemoryStats { active, archived, active_claims, projects })
 }
 
-/// Bersihkan memori & claim kadaluwarsa lalu padatkan berkas SQLite (`VACUUM`).
-pub fn vacuum_db(c: &Connection) -> Result<(usize, usize), String> {
+/// Bersihkan memori & claim kadaluwarsa secara ringan tanpa `VACUUM` penuh (cocok untuk background task).
+pub fn purge_expired_db(c: &Connection) -> Result<(usize, usize), String> {
     let now = sqlite_now_secs(c)?;
     let expired_mem = c
         .execute(
@@ -140,7 +140,14 @@ pub fn vacuum_db(c: &Connection) -> Result<(usize, usize), String> {
             params![now],
         )
         .map_err(|e| format!("gagal bersihkan claim kadaluwarsa: {e}"))?;
-    c.execute_batch("PRAGMA optimize; VACUUM;")
+    let _ = c.execute_batch("PRAGMA optimize;");
+    Ok((expired_mem, expired_claims))
+}
+
+/// Bersihkan memori & claim kadaluwarsa lalu padatkan berkas SQLite (`VACUUM`).
+pub fn vacuum_db(c: &Connection) -> Result<(usize, usize), String> {
+    let (expired_mem, expired_claims) = purge_expired_db(c)?;
+    c.execute_batch("VACUUM;")
         .map_err(|e| format!("gagal vacuum SQLite: {e}"))?;
     Ok((expired_mem, expired_claims))
 }

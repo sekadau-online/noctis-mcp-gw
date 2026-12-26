@@ -73,6 +73,8 @@ pub struct ClaimRecord {
     pub drain_by: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub drain_reason: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub holder_session: String,
     pub server_now: i64,
 }
 
@@ -136,6 +138,7 @@ CREATE TABLE IF NOT EXISTS claims (
     require_progress  INTEGER NOT NULL DEFAULT 0,
     drain_by          TEXT NOT NULL DEFAULT '',
     drain_reason      TEXT NOT NULL DEFAULT '',
+    holder_session    TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(project, resource)
 );
 
@@ -203,6 +206,7 @@ pub fn migrate_schema(c: &Connection) -> Result<(), String> {
         ("require_progress", "INTEGER NOT NULL DEFAULT 0"),
         ("drain_by", "TEXT NOT NULL DEFAULT ''"),
         ("drain_reason", "TEXT NOT NULL DEFAULT ''"),
+        ("holder_session", "TEXT NOT NULL DEFAULT ''"),
     ] {
         ensure_column(c, "claims", col, ddl)?;
     }

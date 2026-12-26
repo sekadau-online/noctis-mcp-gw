@@ -200,13 +200,18 @@
 
 <style>
   .mem-item {
-    border: 1px solid var(--border);
-    background: #0d1426;
-    border-radius: 8px;
-    padding: 10px 12px;
+    border: 1px solid rgba(148, 163, 184, 0.11);
+    background: rgba(6, 11, 24, 0.58);
+    border-radius: 12px;
+    padding: 11px 13px;
     display: flex;
     flex-direction: column;
     gap: 6px;
+    transition: border-color 0.18s ease, background 0.18s ease;
+  }
+  .mem-item:hover {
+    border-color: rgba(56, 189, 248, 0.28);
+    background: rgba(11, 19, 38, 0.72);
   }
   .mem-content { margin: 0; white-space: pre-wrap; word-break: break-word; }
 </style>

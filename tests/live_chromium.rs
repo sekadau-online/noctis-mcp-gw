@@ -61,6 +61,7 @@ async fn live_qa_inspect_and_doc_render_with_chromium() {
     let policy = Policy {
         output_dir: tmp_out.clone(),
         audit_log: Some(tmp_out.join("audit.jsonl")),
+        allow_all_local_ports: true,
         ..pol
     };
     let ctx = AppContext::new(policy);
@@ -103,7 +104,8 @@ async fn live_qa_inspect_and_doc_render_with_chromium() {
     let text = blocks[0]["text"].as_str().unwrap();
     assert!(text.contains("ESCAPED|yes"), "press_key Escape + localStorage harus bekerja: {text}");
     assert!(text.contains("sample-test-error"), "console.error harus tertangkap: {text}");
-    assert!(text.contains("\"clipped\": \"#chart-box\""), "metadata clip_selector harus tercatat");
+    let qa_json: serde_json::Value = serde_json::from_str(text).expect("ringkasan qa_inspect wajib JSON valid");
+    assert_eq!(qa_json["screenshot"]["clipped"], json!("#chart-box"), "metadata clip_selector harus tercatat");
     assert_eq!(blocks[1]["type"], "image");
     assert_eq!(blocks[1]["mimeType"], "image/jpeg");
     assert!(blocks[1]["data"].as_str().unwrap().len() > 200);

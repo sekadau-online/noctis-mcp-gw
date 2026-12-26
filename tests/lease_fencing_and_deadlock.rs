@@ -57,6 +57,7 @@ async fn fencing_epoch_monotonic_and_writer_guards_on_mem_write_and_write_atomic
         role: AgentRole::Admin,
         allowed_projects: vec!["*".into()],
         authenticated: true,
+        session_id: None,
     };
 
     // 1. Agent A acquire resource 'spec' -> epoch 1 + lease_token
@@ -299,6 +300,7 @@ async fn monitor_drain_blocks_renew_and_returns_409_on_cas_conflict() {
         role: AgentRole::Write,
         allowed_projects: vec!["p1".into()],
         authenticated: true,
+        session_id: None,
     };
     let (err, txt) = call_tool(&ctx, &non_admin, "coord_claim", json!({
         "action": "break", "project": "p1", "resource": "mod/a.rs", "reason": "hijack"
@@ -465,6 +467,99 @@ async fn concurrent_multi_agent_acquire_and_fenced_writes_stress() {
     assert_eq!(*epochs.last().unwrap(), 16);
     assert!(ctx.memory.claim_list("p1").unwrap().is_empty());
     assert!(std::fs::read_to_string(&target).unwrap().starts_with("epoch-"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn reclaim_own_session_release_check_claims_and_memory_budget_safety() {
+    let dir = std::env::temp_dir().join(format!("noctis_reclaim_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ctx = AppContext::new(Policy {
+        memory_db: dir.join("mem.db"),
+        audit_log: None,
+        max_text_bytes: 1_024,
+        default_checkpoint_ttl_secs: 3_600,
+        ..Policy::default()
+    });
+    let sess1 = CallerContext::local_stdio("agy-main").with_session(Some("http:sess-1".into()));
+    let sess2 = CallerContext::local_stdio("agy-main").with_session(Some("http:sess-2".into()));
+
+    // 1. Sesi 1 acquire claim dengan require_progress=true -> epoch 1
+    let (err, txt) = call_tool(&ctx, &sess1, "coord_claim", json!({
+        "action": "acquire", "project": "p1", "resource": "file:src/app.rs",
+        "purpose": "refactor", "require_progress": true
+    })).await;
+    assert!(!err, "{txt}");
+    let c1: Value = serde_json::from_str(&txt).unwrap();
+    let tok1 = c1["claim"]["lease_token"].as_str().unwrap().to_string();
+    assert_eq!(c1["claim"]["lease_epoch"], json!(1));
+
+    // 2. Sesi 2 (pasca-compaction, owner sama) acquire tanpa reclaim_own -> ditolak & sebut reclaim_own
+    let (err, txt) = call_tool(&ctx, &sess2, "coord_claim", json!({
+        "action": "acquire", "project": "p1", "resource": "file:src/app.rs"
+    })).await;
+    assert!(err && txt.contains("reclaim_own"), "{txt}");
+
+    // 3. Sesi 2 acquire dengan reclaim_own=true -> sukses, epoch naik jadi 2, require_progress terjaga!
+    let (err, txt) = call_tool(&ctx, &sess2, "coord_claim", json!({
+        "action": "acquire", "project": "p1", "resource": "file:src/app.rs",
+        "reclaim_own": true, "purpose": "resume after compaction"
+    })).await;
+    assert!(!err, "{txt}");
+    let c2: Value = serde_json::from_str(&txt).unwrap();
+    let tok2 = c2["claim"]["lease_token"].as_str().unwrap().to_string();
+    assert_eq!(c2["claim"]["lease_epoch"], json!(2));
+    assert_eq!(c2["claim"]["require_progress"], json!(true));
+    assert_ne!(tok1, tok2);
+
+    // 4. Token lama sesi 1 langsung tertolak 409 CAS_CONFLICT (fencing tetap utuh!)
+    let (err, txt) = call_tool(&ctx, &sess1, "mem_write", json!({
+        "project": "p1", "key": "k1", "content": "zombie write",
+        "resource": "file:src/app.rs", "lease_token": tok1
+    })).await;
+    assert!(err && txt.contains("409 CAS_CONFLICT"), "{txt}");
+
+    // 5. check_claim_conflicts mendeteksi konflik untuk agen lain (baik format 'src/app.rs' maupun 'file:src/app.rs')
+    let conflicts = ctx.memory.check_claim_conflicts("p1", "agent-b", &["src/app.rs".into()]).unwrap();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].owner, "agy-main");
+    let own_conflicts = ctx.memory.check_claim_conflicts("p1", "agy-main", &["src/app.rs".into()]).unwrap();
+    assert!(own_conflicts.is_empty());
+
+    // 6. claim_release_by_session melepas claim sesi 2 & menaikkan epoch (tok2 jadi basi)
+    let released = ctx.memory.claim_release_by_session("agy-main", "http:sess-2").unwrap();
+    assert_eq!(released, vec![("p1".to_string(), "file:src/app.rs".to_string())]);
+    let (err, txt) = call_tool(&ctx, &sess2, "mem_write", json!({
+        "project": "p1", "key": "k1", "content": "after session close",
+        "resource": "file:src/app.rs", "lease_token": tok2
+    })).await;
+    assert!(err && txt.contains("409 CAS_CONFLICT"), "{txt}");
+
+    // 7. mem_write checkpoint otomatis dapat expires_at (default_checkpoint_ttl_secs) + mem_recall JSON-safe
+    for i in 0..6 {
+        let (err, txt) = call_tool(&ctx, &sess2, "mem_write", json!({
+            "project": "p1", "key": format!("cp-{i}"), "kind": "checkpoint",
+            "content": format!("checkpoint detail {i} {}", "x".repeat(260))
+        })).await;
+        assert!(!err, "{txt}");
+        let saved: Value = serde_json::from_str(&txt).unwrap();
+        assert!(saved["record"]["expires_at"].as_i64().is_some(), "checkpoint wajib dapat TTL default");
+    }
+    let (err, txt) = call_tool(&ctx, &sess2, "mem_recall", json!({
+        "project": "p1", "kind": "checkpoint", "limit": 6
+    })).await;
+    assert!(!err, "{txt}");
+    let recalled: Value = serde_json::from_str(&txt).expect("output mem_recall harus selalu JSON valid");
+    assert_eq!(recalled["truncated"], json!(true));
+    assert!(recalled["omitted"].as_u64().unwrap() >= 1);
+
+    let (err, sum_txt) = call_tool(&ctx, &sess2, "mem_recall", json!({
+        "project": "p1", "kind": "checkpoint", "limit": 6, "summary_only": true
+    })).await;
+    assert!(!err, "{sum_txt}");
+    let summary: Value = serde_json::from_str(&sum_txt).expect("summary_only wajib JSON valid");
+    assert!(summary["records"][0]["preview"].as_str().is_some());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

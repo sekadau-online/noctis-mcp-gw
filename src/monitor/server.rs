@@ -23,6 +23,8 @@ pub async fn run_dashboard(
         );
     }
     let (rt, setup_code) = MonitorRuntime::from_context(ctx, policy_path, quick_setup);
+    let init_ctx = rt.current_ctx();
+    init_ctx.memory.spawn_auto_purge(init_ctx.policy.auto_purge_interval_secs);
     let listener = TcpListener::bind(bind_addr)
         .await
         .map_err(|e| format!("gagal bind dashboard di {bind_addr}: {e}"))?;

@@ -25,7 +25,7 @@ pub fn validate_url(raw: &str, policy: &Policy) -> Result<Url, String> {
             policy.allowed_hosts
         ));
     }
-    if !policy.allowed_ports.is_empty() {
+    if !policy.allow_all_local_ports && !policy.allowed_ports.is_empty() {
         let port = parsed
             .port_or_known_default()
             .ok_or_else(|| "port URL tidak dapat ditentukan".to_string())?;
@@ -48,18 +48,18 @@ mod tests {
         let pol = Policy::default();
         assert!(validate_url("http://localhost:5173/chart", &pol).is_ok());
         assert!(validate_url("http://127.0.0.1:8080", &pol).is_ok());
+        assert!(validate_url("http://localhost:9999", &pol).is_err());
         assert!(validate_url("https://example.com", &pol).is_err());
         assert!(validate_url("file:///etc/passwd", &pol).is_err());
         assert!(validate_url("http://user:pass@localhost:5173", &pol).is_err());
     }
 
     #[test]
-    fn enforces_allowed_ports_when_configured() {
-        let pol = Policy {
-            allowed_ports: vec![5173, 3000],
-            ..Policy::default()
-        };
+    fn enforces_allowed_ports_and_respects_opt_in_all_ports() {
+        let pol = Policy { allowed_ports: vec![5173, 3000], ..Policy::default() };
         assert!(validate_url("http://localhost:5173", &pol).is_ok());
         assert!(validate_url("http://localhost:9999", &pol).is_err());
+        let open = Policy { allow_all_local_ports: true, ..pol };
+        assert!(validate_url("http://localhost:9999", &open).is_ok());
     }
 }

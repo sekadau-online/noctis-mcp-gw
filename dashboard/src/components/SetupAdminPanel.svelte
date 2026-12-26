@@ -367,6 +367,6 @@
 
 <style>
   .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-  .st-item, .action-box { background: #0d1426; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12px; }
+  .st-item, .action-box { background: rgba(6, 11, 24, 0.58); border: 1px solid rgba(148, 163, 184, 0.11); border-radius: 12px; padding: 11px 13px; font-size: 12px; }
   .st-item { display: flex; flex-direction: column; gap: 6px; }
 </style>
