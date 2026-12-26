@@ -51,10 +51,15 @@ export const api = {
     const qs = project ? `?project=${encodeURIComponent(project)}` : '';
     return reqJson<{ claims: ClaimRecord[] }>(`/api/monitor/claims${qs}`);
   },
-  releaseClaim: (project: string, resource: string) =>
+  releaseClaim: (project: string, resource: string, reason = '') =>
     reqJson<{ released: boolean }>('/api/monitor/claims/release', {
       method: 'POST',
-      body: JSON.stringify({ project, resource }),
+      body: JSON.stringify({ project, resource, reason }),
+    }),
+  drainClaim: (project: string, resource: string, reason = '', grace_secs = 30) =>
+    reqJson<{ draining: boolean }>('/api/monitor/claims/drain', {
+      method: 'POST',
+      body: JSON.stringify({ project, resource, reason, grace_secs }),
     }),
 
   memories: (q: string, project: string, kind: string) => {

@@ -1,4 +1,8 @@
+pub mod claim_ops;
+pub mod claim_preempt;
+pub mod claim_renew;
 pub mod claims;
+pub mod lease_guard;
 pub mod portability;
 pub mod query;
 pub mod schema;

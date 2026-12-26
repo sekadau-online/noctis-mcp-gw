@@ -1,6 +1,7 @@
 use crate::helpers::auth::CallerContext;
 use crate::mcp::protocol::{ToolDef, ToolResult};
 use crate::mcp::registry::{AppContext, BoxFuture, Tool};
+use crate::memory::lease_guard::LeaseGuard;
 use crate::memory::schema::{UpsertMemory, VALID_KINDS};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,6 +20,10 @@ struct MemWriteArgs {
     source: String,
     expected_version: Option<i64>,
     ttl_secs: Option<u64>,
+    /// Nama resource claim untuk fencing guard (default ke `key` bila `lease_token` diisi).
+    resource: Option<String>,
+    /// Fencing `lease_token` dari `coord_claim`; ditolak `409 CAS_CONFLICT` bila epoch SQLite lebih tinggi.
+    lease_token: Option<String>,
 }
 
 fn default_action() -> String { "upsert".into() }
@@ -30,7 +35,7 @@ impl Tool for MemWriteTool {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "mem_write".into(),
-            description: "Simpan/perbarui (upsert dengan optimistic version CAS) atau arsipkan (archive) memori konteks terstruktur di SQLite lokal agar tidak hilang dan tidak saling timpa antar agen.".into(),
+            description: "Simpan/perbarui (upsert dengan optimistic version CAS & fencing lease_token) atau arsipkan (archive) memori konteks terstruktur di SQLite lokal agar tidak hilang dan tidak saling timpa antar agen.".into(),
             input_schema: json!({
                 "type": "object",
                 "required": ["key"],
@@ -42,7 +47,9 @@ impl Tool for MemWriteTool {
                     "content": { "type": "string", "description": "Ringkasan padat (wajib saat upsert; jangan simpan kode mentah)" },
                     "source": { "type": "string", "description": "Sumber verifikasi (mis. file/commit/URL)" },
                     "expected_version": { "type": "integer", "minimum": 0, "description": "Opsional CAS: 0 = wajib entri baru, N = tolak bila versi aktual != N (anti-timpa)" },
-                    "ttl_secs": { "type": "integer", "minimum": 60, "description": "Opsional masa berlaku detik (ideal untuk checkpoint sementara agar tidak menumpuk)" }
+                    "ttl_secs": { "type": "integer", "minimum": 60, "description": "Opsional masa berlaku detik (ideal untuk checkpoint sementara agar tidak menumpuk)" },
+                    "resource": { "type": "string", "description": "Nama resource claim untuk fencing guard (wajib bersama lease_token bila berbeda dari key)" },
+                    "lease_token": { "type": "string", "description": "Fencing token dari coord_claim; ditolak 409 CAS_CONFLICT jika epoch di SQLite lebih tinggi" }
                 }
             }),
         }
@@ -67,6 +74,16 @@ impl Tool for MemWriteTool {
                 Ok(None) => return ToolResult::error("field 'project' wajib diisi untuk mem_write"),
                 Err(e) => return ToolResult::error(e),
             };
+            let lease_guard = match build_lease_guard(
+                input.resource.as_deref(),
+                input.lease_token.as_deref(),
+                &input.key,
+                &caller.agent_id,
+            ) {
+                Ok(g) => g,
+                Err(e) => return ToolResult::error(e),
+            };
+            let require_lease = ctx.policy.require_lease_for_writes;
             match input.action.as_str() {
                 "upsert" => {
                     let rec = match ctx.memory.upsert(
@@ -79,6 +96,8 @@ impl Tool for MemWriteTool {
                             updated_by: caller.agent_id.clone(),
                             expected_version: input.expected_version,
                             ttl_secs: input.ttl_secs,
+                            lease_guard,
+                            require_lease,
                         },
                         ctx.policy.max_memory_content_bytes,
                     ) {
@@ -90,7 +109,13 @@ impl Tool for MemWriteTool {
                             .unwrap_or_default(),
                     )
                 }
-                "archive" => match ctx.memory.archive(&project, &input.key, &caller.agent_id) {
+                "archive" => match ctx.memory.archive_fenced(
+                    &project,
+                    &input.key,
+                    &caller.agent_id,
+                    lease_guard.as_ref(),
+                    require_lease,
+                ) {
                     Ok(true) => ToolResult::text(format!(
                         "memori '{project}/{}' diarsipkan oleh '{}'",
                         input.key, caller.agent_id
@@ -104,5 +129,29 @@ impl Tool for MemWriteTool {
                 other => ToolResult::error(format!("action '{other}' tidak didukung")),
             }
         })
+    }
+}
+
+fn build_lease_guard(
+    resource: Option<&str>,
+    lease_token: Option<&str>,
+    fallback_key: &str,
+    owner: &str,
+) -> Result<Option<LeaseGuard>, String> {
+    let res = resource.map(str::trim).filter(|s| !s.is_empty());
+    let tok = lease_token.map(str::trim).filter(|s| !s.is_empty());
+    match (res, tok) {
+        (Some(r), Some(t)) => Ok(Some(LeaseGuard {
+            resource: r.into(),
+            lease_token: t.into(),
+            owner: owner.into(),
+        })),
+        (None, Some(t)) => Ok(Some(LeaseGuard {
+            resource: fallback_key.trim().into(),
+            lease_token: t.into(),
+            owner: owner.into(),
+        })),
+        (Some(_), None) => Err("409 CAS_CONFLICT: field 'lease_token' wajib diisi ketika 'resource' disertakan".into()),
+        (None, None) => Ok(None),
     }
 }

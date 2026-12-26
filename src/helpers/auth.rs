@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 pub enum AgentRole {
     Read,
     Write,
+    Admin,
 }
 
 /// Hak akses peran khusus dashboard monitoring & kontrol operasional.
@@ -102,11 +103,22 @@ impl CallerContext {
     }
 
     pub fn require_write(&self, action: &str) -> Result<(), String> {
-        if self.role == AgentRole::Write {
+        if matches!(self.role, AgentRole::Write | AgentRole::Admin) {
             Ok(())
         } else {
             Err(format!(
                 "akses ditolak: agen '{}' berperan read-only (tidak boleh '{}')",
+                self.agent_id, action
+            ))
+        }
+    }
+
+    pub fn require_admin(&self, action: &str) -> Result<(), String> {
+        if !self.authenticated || self.role == AgentRole::Admin {
+            Ok(())
+        } else {
+            Err(format!(
+                "akses ditolak: agen '{}' bukan admin (tidak boleh '{}')",
                 self.agent_id, action
             ))
         }

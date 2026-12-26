@@ -90,6 +90,17 @@ export interface ClaimRecord {
   acquired_at: number;
   expires_at: number;
   remaining_secs: number;
+  lease_epoch: number;
+  state: 'active' | 'draining' | string;
+  max_expires_at: number;
+  hard_cap_remaining_secs: number;
+  progress_step: number;
+  progress_hash?: string;
+  last_heartbeat_at: number;
+  require_progress: boolean;
+  drain_by?: string;
+  drain_reason?: string;
+  server_now: number;
 }
 
 export interface MemoryRecord {

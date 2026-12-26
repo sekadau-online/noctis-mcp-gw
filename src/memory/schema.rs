@@ -1,3 +1,4 @@
+use crate::memory::lease_guard::LeaseGuard;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -41,9 +42,13 @@ pub struct UpsertMemory {
     pub expected_version: Option<i64>,
     /// Opsional masa berlaku detik (ideal untuk `checkpoint` sementara agar DB tetap bersih).
     pub ttl_secs: Option<u64>,
+    /// Fencing guard opsional `(resource, lease_token)` untuk mencegah stale write (409 CAS_CONFLICT).
+    pub lease_guard: Option<LeaseGuard>,
+    /// Jika true, mutasi wajib membawa `lease_guard` yang valid.
+    pub require_lease: bool,
 }
 
-/// Satu lease/claim resource aktif untuk koordinasi anti-timpa antar agen.
+/// Satu lease/claim resource aktif dengan fencing epoch monotonic, progres heartbeat, & hard cap.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaimRecord {
     pub project: String,
@@ -53,6 +58,22 @@ pub struct ClaimRecord {
     pub acquired_at: i64,
     pub expires_at: i64,
     pub remaining_secs: i64,
+    pub lease_epoch: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lease_token: String,
+    pub state: String,
+    pub max_expires_at: i64,
+    pub hard_cap_remaining_secs: i64,
+    pub progress_step: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub progress_hash: String,
+    pub last_heartbeat_at: i64,
+    pub require_progress: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub drain_by: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub drain_reason: String,
+    pub server_now: i64,
 }
 
 /// Statistik ringkas basis data memori & koordinasi untuk `gw_status`.
@@ -99,12 +120,29 @@ CREATE INDEX IF NOT EXISTS idx_memories_proj_status_upd
     ON memories(project, status, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS claims (
-    project     TEXT NOT NULL,
-    resource    TEXT NOT NULL,
-    owner       TEXT NOT NULL,
-    purpose     TEXT NOT NULL DEFAULT '',
-    acquired_at INTEGER NOT NULL,
-    expires_at  INTEGER NOT NULL,
+    project           TEXT NOT NULL,
+    resource          TEXT NOT NULL,
+    owner             TEXT NOT NULL,
+    purpose           TEXT NOT NULL DEFAULT '',
+    acquired_at       INTEGER NOT NULL,
+    expires_at        INTEGER NOT NULL,
+    lease_epoch       INTEGER NOT NULL DEFAULT 1,
+    lease_token       TEXT NOT NULL DEFAULT '',
+    state             TEXT NOT NULL DEFAULT 'active',
+    max_expires_at    INTEGER NOT NULL DEFAULT 0,
+    progress_step     INTEGER NOT NULL DEFAULT 0,
+    progress_hash     TEXT NOT NULL DEFAULT '',
+    last_heartbeat_at INTEGER NOT NULL DEFAULT 0,
+    require_progress  INTEGER NOT NULL DEFAULT 0,
+    drain_by          TEXT NOT NULL DEFAULT '',
+    drain_reason      TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(project, resource)
+);
+
+CREATE TABLE IF NOT EXISTS claim_epochs (
+    project    TEXT NOT NULL,
+    resource   TEXT NOT NULL,
+    last_epoch INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(project, resource)
 );
 
@@ -137,27 +175,60 @@ CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
 END;
 "#;
 
-/// Migrasi idempoten untuk DB lama yang belum punya kolom `version` & `updated_by`.
+/// Migrasi idempoten untuk DB lama (kolom `memories`, fencing `claims`, & tabel `claim_epochs`).
 pub fn migrate_schema(c: &Connection) -> Result<(), String> {
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS claim_epochs (
+            project TEXT NOT NULL, resource TEXT NOT NULL, last_epoch INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(project, resource)
+         );",
+    )
+    .map_err(|e| format!("gagal migrasi tabel claim_epochs: {e}"))?;
+
+    for (col, ddl) in [
+        ("version", "INTEGER NOT NULL DEFAULT 1"),
+        ("updated_by", "TEXT NOT NULL DEFAULT ''"),
+        ("expires_at", "INTEGER"),
+    ] {
+        ensure_column(c, "memories", col, ddl)?;
+    }
+    for (col, ddl) in [
+        ("lease_epoch", "INTEGER NOT NULL DEFAULT 1"),
+        ("lease_token", "TEXT NOT NULL DEFAULT ''"),
+        ("state", "TEXT NOT NULL DEFAULT 'active'"),
+        ("max_expires_at", "INTEGER NOT NULL DEFAULT 0"),
+        ("progress_step", "INTEGER NOT NULL DEFAULT 0"),
+        ("progress_hash", "TEXT NOT NULL DEFAULT ''"),
+        ("last_heartbeat_at", "INTEGER NOT NULL DEFAULT 0"),
+        ("require_progress", "INTEGER NOT NULL DEFAULT 0"),
+        ("drain_by", "TEXT NOT NULL DEFAULT ''"),
+        ("drain_reason", "TEXT NOT NULL DEFAULT ''"),
+    ] {
+        ensure_column(c, "claims", col, ddl)?;
+    }
+    let _ = c.execute(
+        "UPDATE claims SET max_expires_at = expires_at WHERE max_expires_at <= 0",
+        [],
+    );
+    let _ = c.execute(
+        "UPDATE claims SET last_heartbeat_at = acquired_at WHERE last_heartbeat_at <= 0",
+        [],
+    );
+    Ok(())
+}
+
+fn ensure_column(c: &Connection, table: &str, col: &str, ddl: &str) -> Result<(), String> {
     let mut stmt = c
-        .prepare("PRAGMA table_info(memories)")
-        .map_err(|e| format!("gagal cek kolom memories: {e}"))?;
-    let cols: Vec<String> = stmt
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| format!("gagal cek kolom {table}: {e}"))?;
+    let exists = stmt
         .query_map([], |r| r.get::<_, String>(1))
         .map_err(|e| e.to_string())?
         .flatten()
-        .collect();
-    if !cols.iter().any(|k| k == "version") {
-        c.execute("ALTER TABLE memories ADD COLUMN version INTEGER NOT NULL DEFAULT 1", [])
-            .map_err(|e| format!("gagal migrasi kolom version: {e}"))?;
-    }
-    if !cols.iter().any(|k| k == "updated_by") {
-        c.execute("ALTER TABLE memories ADD COLUMN updated_by TEXT NOT NULL DEFAULT ''", [])
-            .map_err(|e| format!("gagal migrasi kolom updated_by: {e}"))?;
-    }
-    if !cols.iter().any(|k| k == "expires_at") {
-        c.execute("ALTER TABLE memories ADD COLUMN expires_at INTEGER", [])
-            .map_err(|e| format!("gagal migrasi kolom expires_at: {e}"))?;
+        .any(|k| k == col);
+    if !exists {
+        c.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {ddl}"), [])
+            .map_err(|e| format!("gagal migrasi kolom {table}.{col}: {e}"))?;
     }
     Ok(())
 }

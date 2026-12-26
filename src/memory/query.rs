@@ -1,6 +1,6 @@
+use crate::memory::lease_guard::sqlite_now_secs;
 use crate::memory::schema::{MemoryRecord, MemoryStats, normalize_kind};
 use rusqlite::{Connection, Row, params};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Pecah query bebas menjadi token aman untuk FTS5 (tahan `-`, `/`, `:`, tanda kutip).
 pub fn tokenize_fts(raw: &str) -> Vec<String> {
@@ -39,7 +39,7 @@ pub fn recall_rows(
         None => None,
     };
     let lim = limit.clamp(1, 30) as i64;
-    let now = now_secs();
+    let now = sqlite_now_secs(c)?;
 
     if let Some((strict_q, fallback_q)) = query.and_then(build_fts_queries) {
         let primary = run_fts_query(c, &strict_q, proj.as_deref(), knd.as_deref(), now, lim)?;
@@ -98,19 +98,9 @@ fn run_fts_query(
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// Baca statistik ringkas jumlah entri aktif/arsip, claim aktif, & daftar proyek.
 pub fn read_stats(c: &Connection) -> Result<MemoryStats, String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let now = sqlite_now_secs(c)?;
     let active: usize = c
         .query_row("SELECT COUNT(*) FROM memories WHERE status='active'", [], |r| r.get(0))
         .unwrap_or(0);
@@ -118,7 +108,11 @@ pub fn read_stats(c: &Connection) -> Result<MemoryStats, String> {
         .query_row("SELECT COUNT(*) FROM memories WHERE status='archived'", [], |r| r.get(0))
         .unwrap_or(0);
     let active_claims: usize = c
-        .query_row("SELECT COUNT(*) FROM claims WHERE expires_at > ?1", params![now], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM claims WHERE expires_at > ?1 AND (max_expires_at <= 0 OR max_expires_at > ?1)",
+            params![now],
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     let mut stmt = c
         .prepare("SELECT DISTINCT project FROM memories WHERE status='active' ORDER BY project")
@@ -133,7 +127,7 @@ pub fn read_stats(c: &Connection) -> Result<MemoryStats, String> {
 
 /// Bersihkan memori & claim kadaluwarsa lalu padatkan berkas SQLite (`VACUUM`).
 pub fn vacuum_db(c: &Connection) -> Result<(usize, usize), String> {
-    let now = now_secs();
+    let now = sqlite_now_secs(c)?;
     let expired_mem = c
         .execute(
             "DELETE FROM memories WHERE expires_at IS NOT NULL AND expires_at <= ?1",
@@ -141,7 +135,10 @@ pub fn vacuum_db(c: &Connection) -> Result<(usize, usize), String> {
         )
         .map_err(|e| format!("gagal bersihkan memori kadaluwarsa: {e}"))?;
     let expired_claims = c
-        .execute("DELETE FROM claims WHERE expires_at <= ?1", params![now])
+        .execute(
+            "DELETE FROM claims WHERE expires_at <= ?1 OR (max_expires_at > 0 AND max_expires_at <= ?1)",
+            params![now],
+        )
         .map_err(|e| format!("gagal bersihkan claim kadaluwarsa: {e}"))?;
     c.execute_batch("PRAGMA optimize; VACUUM;")
         .map_err(|e| format!("gagal vacuum SQLite: {e}"))?;

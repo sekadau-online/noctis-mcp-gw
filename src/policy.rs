@@ -31,6 +31,12 @@ pub struct Policy {
     /// Ambang batas jumlah error per menit untuk memicu webhook alert.
     pub alert_error_threshold: usize,
     pub default_claim_ttl_secs: u64,
+    /// Batas keras (hard cap) durasi total satu lease termasuk semua perpanjangan heartbeat.
+    pub max_claim_duration_secs: u64,
+    /// Jika true, setiap mutasi `mem_write` & `doc_render` wajib membawa `(resource, lease_token)` valid.
+    pub require_lease_for_writes: bool,
+    /// Jika true, setiap `coord_claim` otomatis mewajibkan bukti progres (`progress_step`/`progress_hash`) pada `renew`.
+    pub require_progress_heartbeat: bool,
     pub max_concurrent_pages: usize,
     pub http_rpm_per_agent: usize,
     pub max_audit_bytes: u64,
@@ -66,6 +72,9 @@ impl Default for Policy {
             alert_webhook_url: None,
             alert_error_threshold: 5,
             default_claim_ttl_secs: 300,
+            max_claim_duration_secs: 1_800,
+            require_lease_for_writes: false,
+            require_progress_heartbeat: false,
             max_concurrent_pages: 2,
             http_rpm_per_agent: 120,
             max_audit_bytes: 10 * 1024 * 1024,
@@ -168,6 +177,7 @@ impl Policy {
             self.locked_project = Some(validate_project_id(lp)?);
         }
         self.default_claim_ttl_secs = self.default_claim_ttl_secs.clamp(15, 3_600);
+        self.max_claim_duration_secs = self.max_claim_duration_secs.clamp(60, 14_400);
         self.max_concurrent_pages = self.max_concurrent_pages.clamp(1, 8);
         self.http_rpm_per_agent = self.http_rpm_per_agent.clamp(5, 6_000);
         self.max_audit_bytes = self.max_audit_bytes.clamp(65_536, 100 * 1024 * 1024);
